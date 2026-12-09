@@ -1,0 +1,237 @@
+/* The report page's script. It reads the run (and, when one was given, the run it is set against) from the JSON block and draws
+   them. Everything a run said reaches the page through textContent, never as markup. */
+(function () {
+  'use strict';
+  var D = JSON.parse(document.getElementById('data').textContent);
+  var R = D.run, B = D.before, C = D.cmp;
+  var NS = 'http://www.w3.org/2000/svg';
+  var WORDS = { good: 'good', bad: 'bad', unchecked: 'not checked', unfinished: 'not finished' };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function add(parent) { for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]); return parent; }
+  function sv(tag, attrs) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+
+  /* a day's mark: a shape first, a colour second. Good is a disc, bad a triangle, not checked a ring, not finished a dash */
+  function mark(v) {
+    var cls = v === 'good' ? 'better' : v === 'bad' ? 'worse' : v === 'unchecked' ? 'same' : 'skipped';
+    var s = sv('svg', { viewBox: '0 0 14 14', 'class': 'mk mk-' + cls, 'aria-hidden': 'true' });
+    var line = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6' };
+    if (v === 'bad') s.appendChild(sv('path', { d: 'M1.5 3h11L7 12.5z', fill: 'currentColor' }));
+    else if (v === 'good') s.appendChild(sv('circle', { cx: 7, cy: 7, r: 5.5, fill: 'currentColor' }));
+    else if (v === 'unchecked') s.appendChild(sv('circle', Object.assign({ cx: 7, cy: 7, r: 5.2 }, line)));
+    else s.appendChild(sv('path', Object.assign({ d: 'M3 7h8', 'stroke-linecap': 'round' }, line)));
+    return s;
+  }
+
+  function usd(n) { return n === null || n === undefined ? null : '$' + (n >= 1 ? n.toFixed(2) : n >= 0.01 ? n.toFixed(3) : n.toFixed(4)); }
+  function count(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+  function num(v, unit) {
+    if (v === null || v === undefined) return '–';
+    var s = Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Number.isInteger(v) ? String(v) : v.toFixed(Math.abs(v) < 10 ? 2 : 1);
+    return unit === '$' ? (v < 0 ? '-$' + s.slice(1) : '$' + s) : s;
+  }
+  function dayDate(iso) { var d = new Date(iso + 'T12:00:00Z'); return isNaN(d) ? iso : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); }
+  function longDate(iso) { var d = new Date(iso + 'T12:00:00Z'); return isNaN(d) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); }
+
+  var main = document.querySelector('main');
+  var n = R.days.length;
+
+  /* ---- the head ---- */
+  add(main, el('h1', null, R.name + ': ' + count(n, 'simulated day') + (R.variant ? ' as ' + R.variant : '')));
+  var meta = [];
+  if (n) meta.push(longDate(R.days[0].date) + ' to ' + longDate(R.days[n - 1].date));
+  meta.push('seed ' + R.seed);
+  if (R.totals.maxUsd !== null) meta.push('spend cap ' + usd(R.totals.maxUsd));
+  if (B) meta.push('set against ' + (B.variant ? B.variant : 'an earlier run') + ' of ' + count(B.days.length, 'day'));
+  add(main, el('p', 'meta', meta.join(' · ')));
+  if (R.note) add(main, el('p', 'meta', R.note));
+  if (R.stopped) add(main, add(el('div', 'band'), el('div', null, 'Stopped on day ' + R.stopped.day + ': ' + R.stopped.why + '. ' + count(R.asked, 'day') + ' were asked for.')));
+
+  var tally = el('section', 'tally');
+  function cell(nv, word, m, zero) { var c = el('div', zero ? 'zero' : ''); add(c, el('div', 'n', nv), add(el('div', 'w'), m, el('span', null, word))); tally.appendChild(c); }
+  if (R.checks.length) {
+    cell(R.totals.good, R.totals.good === 1 ? 'good day' : 'good days', mark('good'), !R.totals.good);
+    cell(R.totals.bad, R.totals.bad === 1 ? 'bad day' : 'bad days', mark('bad'), !R.totals.bad);
+  }
+  if (C) {
+    cell(C.fixed, C.fixed === 1 ? 'day turned good' : 'days turned good', mark('good'), !C.fixed);
+    cell(C.broke, C.broke === 1 ? 'day turned bad' : 'days turned bad', mark('bad'), !C.broke);
+  }
+  cell(R.totals.turns, R.totals.turns === 1 ? 'turn taken' : 'turns taken', null, !R.totals.turns);
+  main.appendChild(tally);
+
+  var money = el('p', 'money');
+  function say(text, strong, tail) { add(money, document.createTextNode(text), strong ? el('b', null, strong) : null, document.createTextNode(tail || '')); }
+  if (R.totals.calls) {
+    say('The agent made ', count(R.totals.calls, 'model call'), R.totals.cached ? ', ' : '. ');
+    if (R.totals.cached) say('', String(R.totals.cached), ' answered from the reply cache at no cost. ');
+    if (R.totals.usd !== null) say('This run spent ', usd(R.totals.usd), '. ');
+    if (C && C.usdBefore !== null && B) say('The run it is set against spent ', usd(C.usdBefore), '. ');
+  }
+  if (C) {
+    if (C.partsAt === null) say('The two runs never differ in what happened.');
+    else if (C.partsAt === 1) say('The two runs differ from the first day.');
+    else say('The two runs are the same for ', count(C.partsAt - 1, 'day'), ' and part on day ' + C.partsAt + '.');
+  }
+  if (money.childNodes.length) main.appendChild(money);
+
+  /* ---- the strip: one mark a day ---- */
+  var rows = {};
+  function openDay(day) { var r = rows[day]; if (!r) return; if (r.getAttribute('aria-expanded') !== 'true') r.click(); r.scrollIntoView({ block: 'start', behavior: 'auto' }); r.focus(); }
+  function lane(label, run, pressable) {
+    var marks = el('div', 'marks');
+    for (var i = 0; i < Math.max(n, B ? B.days.length : 0); i++) {
+      var d = run.days[i];
+      if (!d) { marks.appendChild(el('span', 'none')); continue; }
+      var b = pressable ? el('button') : el('span', 'none');
+      b.title = 'Day ' + d.day + ', ' + dayDate(d.date) + ': ' + WORDS[d.verdict];
+      if (pressable) { b.setAttribute('aria-label', b.title); b.onclick = (function (day) { return function () { openDay(day); }; })(d.day); }
+      add(b, mark(d.verdict));
+      marks.appendChild(b);
+    }
+    return add(el('div', 'lane'), el('span', null, label), marks);
+  }
+  if (n && R.checks.length) {
+    add(main, el('h2', 'sec', 'Days'));
+    var strip = el('section', 'strip' + (B ? '' : ' solo'));
+    if (B) strip.appendChild(lane('Before', B, false));
+    strip.appendChild(lane('Now', R, true));
+    main.appendChild(strip);
+  }
+
+  /* ---- the metric lines ---- */
+  function chart(name, m) {
+    var W = 600, H = 96, pad = 4;
+    var now = R.days.map(function (d) { return d.metrics[name]; });
+    var was = B ? B.days.map(function (d) { return d.metrics[name]; }) : [];
+    var all = now.concat(was).filter(function (v) { return typeof v === 'number'; });
+    var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all);
+    if (lo === hi) { lo -= 1; hi += 1; }
+    var span = Math.max(now.length, was.length);
+    function x(i) { return span <= 1 ? W / 2 : (i / (span - 1)) * W; }
+    function y(v) { return pad + (1 - (v - lo) / (hi - lo)) * (H - 2 * pad); }
+    function path(vs) {
+      var d = '', pen = false;
+      vs.forEach(function (v, i) { if (typeof v !== 'number') { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; });
+      return d;
+    }
+    var s = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', 'class': 'chart', role: 'img' });
+    s.appendChild(sv('line', { x1: 0, x2: W, y1: H - 0.5, y2: H - 0.5, 'class': 'base' }));
+    if (was.length) s.appendChild(sv('path', { d: path(was), 'class': 'was' }));
+    s.appendChild(sv('path', { d: path(now), 'class': 'now' }));
+    var back = el('div', 'back');
+    (D.backward[name] || []).forEach(function (day) { var i = el('i'); i.style.left = (span <= 1 ? 50 : ((day - 1) / (span - 1)) * 100) + '%'; i.title = 'Day ' + day + ': went the wrong way'; back.appendChild(i); });
+    return { svg: s, back: back, lo: lo, hi: hi, any: all.length > 0 };
+  }
+  var names = Object.keys(R.metrics);
+  if (names.length && n) {
+    add(main, el('h2', 'sec', 'Where it got to'));
+    var grid = el('section', 'metrics');
+    names.forEach(function (name) {
+      var m = R.metrics[name], vs = R.days.map(function (d) { return d.metrics[name]; }).filter(function (v) { return typeof v === 'number'; });
+      var card = el('div', 'metric');
+      add(card, el('div', 'nm', name + (m.better === 'up' ? ' (higher is better)' : ' (lower is better)')));
+      var end = el('div', 'end', vs.length ? num(vs[vs.length - 1], m.unit) : '–');
+      if (m.unit && m.unit !== '$') end.appendChild(el('small', null, m.unit));
+      card.appendChild(end);
+      var back = D.backward[name] || [], line = el('div', 'say');
+      if (!vs.length) line.textContent = 'Never read in this run.';
+      else {
+        add(line, document.createTextNode('From ' + num(vs[0], m.unit) + ' on the first day. '));
+        add(line, document.createTextNode(back.length ? 'Went the wrong way on ' : 'Never went the wrong way.'), back.length ? el('b', null, count(back.length, 'day')) : null, document.createTextNode(back.length ? ' of ' + n + '. ' : ' '));
+        if (C) { var mc = C.metrics.filter(function (q) { return q.name === name; })[0]; if (mc && mc.before !== null) add(line, document.createTextNode('Before, it ended at '), el('b', null, num(mc.before, m.unit)), document.createTextNode(mc.change === 'same' ? ': the same.' : mc.change === 'better' ? ': now better.' : mc.change === 'worse' ? ': now worse.' : '.')); }
+      }
+      card.appendChild(line);
+      var ch = chart(name, m);
+      if (ch.any) {
+        ch.svg.setAttribute('aria-label', name + ' across ' + count(n, 'day') + (vs.length ? ', from ' + num(vs[0], m.unit) + ' to ' + num(vs[vs.length - 1], m.unit) : ''));
+        add(card, ch.svg, ch.back);
+        var key = el('div', 'key');
+        if (B) add(key, add(el('span'), el('i', 'ln'), document.createTextNode('now')), add(el('span'), el('i', 'ln was'), document.createTextNode('before')));
+        if (back.length) add(key, add(el('span'), el('i', 'tri'), document.createTextNode('a day it went the wrong way')));
+        if (key.childNodes.length) card.appendChild(key);
+      }
+      grid.appendChild(card);
+    });
+    main.appendChild(grid);
+  }
+
+  /* ---- the days ---- */
+  function detail(d, i) {
+    var box = el('div', 'detail');
+    var before = B && B.days[i];
+    if (d.broken.length) add(box, add(el('div', 'band'), el('div', null, 'Broken at the end of the day:'), el('div', 'mono', d.broken.join(' · '))));
+    if (d.checks.length) {
+      add(box, el('h2', null, 'Checks'));
+      var t = el('div', 'grid checks');
+      add(t, add(el('div', 'r head'), el('span', null, 'Check'), el('span', null, before ? 'Before' : ''), el('span', null, 'Now'), el('span')));
+      d.checks.forEach(function (k) {
+        var was = before && before.checks.filter(function (q) { return q.name === k.name; })[0];
+        var wasCell = el('span', 'st');
+        if (was) add(wasCell, mark(was.pass ? 'good' : 'bad'), el('span', null, was.pass ? 'passes' : 'fails'));
+        add(t, add(el('div', 'r'), el('span', null, k.name), wasCell, add(el('span', 'st'), mark(k.pass ? 'good' : 'bad'), el('span', null, k.pass ? 'passes' : 'fails')), k.note ? el('span', 'note', k.note) : null));
+      });
+      box.appendChild(t);
+    }
+    if (d.events.length) {
+      add(box, el('h2', null, 'What happened'));
+      var ul = el('ul', 'events');
+      d.events.forEach(function (e) { ul.appendChild(el('li', null, e)); });
+      box.appendChild(ul);
+    }
+    add(box, el('h2', null, d.turns.length ? (d.turns.length === 1 ? 'The agent\'s turn' : 'The agent\'s ' + d.turns.length + ' turns') : 'The agent took no turn'));
+    d.turns.forEach(function (tr) {
+      var card = el('div', 'turn'), hd = el('div', 'hd');
+      add(hd, el('span', 'chip', tr.kind), el('span', null, count(tr.calls, 'model call') + (tr.cached ? ', ' + tr.cached + ' from the cache' : '')), tr.tools.length ? el('span', null, '· ' + tr.tools.join(', ')) : null, tr.usd !== null && tr.usd > 0 ? el('span', null, '· ' + usd(tr.usd)) : null);
+      add(card, hd, tr.error ? el('div', 'err', tr.error) : null, tr.text ? el('pre', null, tr.text) : null);
+      box.appendChild(card);
+    });
+    if (names.length) {
+      add(box, el('h2', null, 'Readings at the end of the day'));
+      var g = el('div', 'grid readings');
+      var prev = i > 0 ? R.days[i - 1] : null;
+      add(g, add(el('div', 'r head'), el('span'), el('span', null, 'The day before'), el('span', null, 'This day')));
+      names.forEach(function (name) { var m = R.metrics[name]; add(g, add(el('div', 'r'), el('span', 'quiet', name), el('span', 'num', prev ? num(prev.metrics[name], m.unit) : '–'), el('span', 'num', num(d.metrics[name], m.unit)))); });
+      box.appendChild(g);
+    }
+    return box;
+  }
+
+  if (n) {
+    add(main, el('h2', 'sec', 'Day by day'));
+    var list = el('ol', 'cases');
+    R.days.forEach(function (d, i) {
+      var li = el('li'), row = el('button', 'row');
+      row.setAttribute('aria-expanded', 'false');
+      row.setAttribute('aria-label', 'Day ' + d.day + ': ' + WORDS[d.verdict]);
+      rows[d.day] = row;
+      var fails = d.checks.filter(function (k) { return !k.pass; }).map(function (k) { return k.name + (k.note ? ' (' + k.note + ')' : ''); }).concat(d.broken);
+      var why = fails.length ? fails.join(' · ') : d.events.length ? d.events.join(' · ') : d.turns.length ? count(d.turns.length, 'turn') : 'Nothing happened.';
+      var id = add(el('div', 'id'), el('b', null, 'Day ' + d.day), el('span', 'quiet', dayDate(d.date)));
+      var was = el('span', 'fig');
+      if (B && B.days[i] && B.days[i].verdict !== d.verdict) add(was, add(el('span', 'was-now'), document.createTextNode('was '), mark(B.days[i].verdict)));
+      add(row, mark(d.verdict), add(el('div', 'what'), id, el('div', 'why', why)), was, el('span', 'fig', d.usd ? usd(d.usd) : ''), el('span', 'chev'));
+      var open = null;
+      row.onclick = function () {
+        if (open) { open.remove(); open = null; } else { open = detail(d, i); li.appendChild(open); }
+        row.setAttribute('aria-expanded', String(!!open));
+      };
+      add(li, row);
+      list.appendChild(li);
+    });
+    main.appendChild(list);
+  } else add(main, el('p', 'meta', 'No day ran.'));
+
+  /* ---- light or dark: the system's until the reader picks; the button says what a press gives ---- */
+  var root = document.documentElement, pick = document.getElementById('theme');
+  function dark() { return root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
+  function label() { pick.textContent = dark() ? 'Light' : 'Dark'; }
+  try { var kept = localStorage.getItem('fennec-theme'); if (kept) root.dataset.theme = kept; } catch (e) { /* a file opened from disk may have no storage */ }
+  pick.onclick = function () { root.dataset.theme = dark() ? 'light' : 'dark'; try { localStorage.setItem('fennec-theme', root.dataset.theme); } catch (e) { /* as above */ } label(); };
+  label();
+})();

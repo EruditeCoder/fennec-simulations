@@ -1,0 +1,288 @@
+/**
+ * The simulation: an agent run for many days on a pretend clock, in a world that answers back.
+ *
+ * You describe four things. A world (its state, the tools the agent reads and writes it through, and rules: what happens on a day,
+ * or some time after a condition first holds). The agent's beat (`tick`: called at every step of every day; the agent decides
+ * whether it has work, and does it inside `world.turn`). A stand-in for the people around it (`owner`). And what a good day is
+ * (`checks` on each day, `metrics` read at each day's end, `invariants` that must never break).
+ *
+ * The run comes back as data: every day with what happened in it, every turn the agent took (each one kept as a fennec-evals tape,
+ * so any simulated turn can be replayed on its own later), each metric's line across the days, and each day's verdict.
+ */
+import { join } from 'node:path';
+import { costOf, readModel, readUsage, recorder, saveTape, textOf, type ModelCall, type ModelPort, type Ports, type Prices, type Usage } from 'fennec-evals';
+import type { ReplyCache } from './cache.ts';
+import { DAY_MS, dice, pretendClock, type Clock } from './clock.ts';
+
+export interface World<S> {
+  clock: Clock;
+  /** the day of the run, counted from 1 */
+  day: number;
+  /** the day's date, as YYYY-MM-DD */
+  date: string;
+  /** seeded: the same run draws the same numbers */
+  rand: () => number;
+  state: S;
+  /** writes a line into the day's record (a rule's name is written for you when it fires) */
+  note(text: string): void;
+  /**
+   * One turn of the agent. Everything it does to the outside world goes through the two ports it is handed: the model port (answered
+   * from the reply cache when the same request was sent before, else by the simulation's model) and the tool port (your `tools`).
+   * The turn is recorded as a tape and counted in the day.
+   */
+  turn<T>(kind: string, input: unknown, fn: (ports: Ports) => Promise<T>): Promise<T>;
+}
+
+export interface Rule<S> {
+  name: string;
+  /** the day it happens on (counted from 1), or a test of the day number: `day => day % 7 === 1` is every week */
+  day?: number | ((day: number) => boolean);
+  /** or: a condition it waits for. It happens once, `afterDays` after the condition first held */
+  when?: (w: World<S>) => boolean;
+  afterDays?: number;
+  do: (w: World<S>) => void | Promise<void>;
+}
+
+export interface Metric<S> {
+  /** read at the end of each day; null when there is nothing to read yet (drawn as a gap, never as zero) */
+  read: (w: World<S>) => number | null;
+  /** which way is good */
+  better: 'up' | 'down';
+  unit?: string;
+}
+
+export interface CheckOutcome { pass: boolean; note?: string }
+export interface DayCheck<S> {
+  name: string;
+  run: (day: DayRecord, w: World<S>) => boolean | CheckOutcome | Promise<boolean | CheckOutcome>;
+}
+
+export interface Simulation<S = any> {
+  name: string;
+  /** when day 1 begins */
+  start: string;
+  days: number;
+  /** how many times a day the agent's beat is called, evenly spaced; 1 when not given */
+  stepsPerDay?: number;
+  seed?: number;
+  setup: (o: { clock: Clock; rand: () => number }) => S | Promise<S>;
+  tick: (w: World<S>) => void | Promise<void>;
+  owner?: (w: World<S>) => void | Promise<void>;
+  /** the world's tools, as the agent's turns reach them */
+  tools?: (name: string, input: any, w: World<S>) => unknown | Promise<unknown>;
+  rules?: Rule<S>[];
+  metrics?: Record<string, Metric<S>>;
+  checks?: DayCheck<S>[];
+  /** what must hold at the end of every day; each string returned is one thing that broke */
+  invariants?: (w: World<S>) => string[];
+  /** the live model: takes your provider's request body, returns its reply body */
+  model?: ModelPort;
+  /** dollars per million tokens by model; needed for costs and for a spend cap */
+  prices?: Prices;
+  usageOf?: (reply: unknown, request: unknown) => Usage | null;
+  /** named alternatives: each overrides any of the fields above */
+  variants?: Record<string, Partial<Omit<Simulation<S>, 'variants' | 'name'>> & { note?: string }>;
+}
+/** for a config file: gives your editor the types and changes nothing */
+export const defineSimulation = <S>(s: Simulation<S>): Simulation<S> => s;
+
+export type DayVerdict = 'good' | 'bad' | 'unchecked' | 'unfinished';
+
+export interface TurnRecord {
+  id: string;
+  kind: string;
+  at: string;
+  /** what the turn returned, as text; cut at TEXT_MAX with the cut said (the tape holds all of it) */
+  text: string;
+  error?: string;
+  /** model calls made, and how many of them the reply cache answered */
+  calls: number;
+  cached: number;
+  tools: string[];
+  /** dollars paid for this turn; null when a paid call had no price */
+  usd: number | null;
+  /** the tape's file name under the run's tapes folder; absent when the run kept no tapes, or this one carried a credential shape */
+  tape?: string;
+}
+export interface DayRecord {
+  day: number;
+  date: string;
+  /** what happened, in order: rules that fired and notes written */
+  events: string[];
+  turns: TurnRecord[];
+  metrics: Record<string, number | null>;
+  checks: Array<{ name: string; pass: boolean; note?: string }>;
+  /** invariants that did not hold at the day's end */
+  broken: string[];
+  verdict: DayVerdict;
+  usd: number | null;
+}
+export interface Run {
+  v: 1;
+  tool: 'fennec-simulations';
+  name: string;
+  variant: string | null;
+  note?: string;
+  /** when the run was made (the real clock) */
+  at: string;
+  start: string;
+  seed: number;
+  /** how many days were asked for; `days` holds the ones that ran */
+  asked: number;
+  days: DayRecord[];
+  /** why it ended before the last day; null when it ran them all */
+  stopped: { day: number; why: string } | null;
+  metrics: Record<string, { better: 'up' | 'down'; unit?: string }>;
+  checks: string[];
+  totals: { good: number; bad: number; turns: number; calls: number; cached: number; usd: number | null; maxUsd: number | null };
+}
+
+export interface SimulateOptions {
+  variant?: string;
+  days?: number;
+  seed?: number;
+  /** replies to requests sent before; off when not given */
+  cache?: ReplyCache;
+  /** never spend more than this. The run stops before a paid call once the cap is reached or the next call is likely to cross it */
+  maxUsd?: number;
+  /** stop after this many bad days in a row (a run going nowhere need not be paid for to the end) */
+  stopAfterBad?: number;
+  /** a folder for the turns' tapes (under tapes/); no tapes are kept without it */
+  out?: string;
+  onDay?: (d: DayRecord) => void;
+}
+
+export const TEXT_MAX = 8000;
+class Halt extends Error {}
+const words = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 600);
+const two = (n: number): string => String(n).padStart(2, '0');
+
+export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}): Promise<Run> {
+  const variant = o.variant ? sim0.variants?.[o.variant] : undefined;
+  if (o.variant && !variant) throw new Error('No variant named "' + o.variant + '". The simulation has: ' + (Object.keys(sim0.variants ?? {}).join(', ') || 'none') + '.');
+  const sim: Simulation<S> = { ...sim0, ...(variant as Partial<Simulation<S>> | undefined) };
+  const asked = o.days ?? sim.days, seed = o.seed ?? sim.seed ?? 1, steps = Math.max(1, Math.floor(sim.stepsPerDay ?? 1));
+  if (!(asked >= 1)) throw new Error('A simulation runs for at least one day.');
+  const cap = o.maxUsd ?? null;
+  if (cap !== null && sim.model && !sim.prices) throw new Error('A spend cap needs prices: set `prices` on the simulation, or the cap could not be kept.');
+
+  const clock = pretendClock(sim.start), rand = dice(seed);
+  const state = await sim.setup({ clock, rand });
+  let spent = 0, paid = 0, unpriced = 0, calls = 0, cached = 0, turns = 0;
+  let today: DayRecord = null as unknown as DayRecord;
+
+  const world: World<S> = {
+    clock, day: 0, date: '', rand, state,
+    note(text) { today.events.push(String(text)); },
+    async turn(kind, input, fn) {
+      const hits = new Set<ModelCall>();
+      let turnPaid = 0, turnUnpriced = 0;
+      const model: ModelPort = async (request, label) => {
+        /* the recorder lists a call before it asks this port, and nothing awaits in between: the last one listed is this call */
+        const me = rec.calls[rec.calls.length - 1]!;
+        calls++;
+        const hit = o.cache?.get(me.request);
+        if (hit !== undefined) { cached++; hits.add(me); return hit; }
+        if (!sim.model) throw new Error('This simulation has no model, and the reply cache has no answer for this request.');
+        if (cap !== null && (spent >= cap || spent + (paid ? spent / paid : 0) > cap)) throw new Halt('the spend cap of $' + cap.toFixed(2) + ' ($' + spent.toFixed(2) + ' spent)');
+        const reply = await sim.model(request, label);
+        const usd = costOf(readModel(request, reply), sim.usageOf ? sim.usageOf(reply, request) : readUsage(reply), sim.prices);
+        paid++;
+        if (usd === null) { unpriced++; turnUnpriced++; } else { spent += usd; turnPaid += usd; }
+        o.cache?.put(me.request, reply);
+        return reply;
+      };
+      const tool = async (name: string, toolInput: unknown): Promise<unknown> => {
+        if (!sim.tools) throw new Error('This simulation has no tools, and the agent asked for ' + name + '.');
+        return sim.tools(name, toolInput, world);
+      };
+      const n = ++turns;
+      const rec = recorder({ model, tool }, {
+        agent: sim.name, kind, id: 'day' + two(world.day) + '-' + two(today.turns.length + 1) + '-' + kind.replace(/[^A-Za-z0-9_-]+/g, '_'),
+        prices: sim.prices, usageOf: sim.usageOf, now: clock.now, meta: { day: world.day, date: world.date, turn: n },
+      });
+      let out: unknown, threw: unknown;
+      try { out = await fn(rec.ports); } catch (e) { threw = e; }
+      const halted = threw instanceof Halt;
+      const tape = rec.finish(input, threw === undefined ? out : null, threw === undefined || halted ? undefined : threw);
+      /* a reply from the cache was not paid for */
+      for (const c of tape.calls) if (hits.has(c)) c.usd = 0;
+      tape.usd = tape.calls.every(c => c.usd !== null) ? tape.calls.reduce((s, c) => s + (c.usd ?? 0), 0) : null;
+      const full = textOf(tape.output);
+      const t: TurnRecord = {
+        id: tape.id, kind, at: tape.at, text: full.length > TEXT_MAX ? full.slice(0, TEXT_MAX) + '\n(cut here: ' + (full.length - TEXT_MAX) + ' more characters, all on the tape)' : full,
+        calls: tape.calls.length, cached: hits.size, tools: tape.tools.map(c => c.name), usd: turnUnpriced ? null : turnPaid,
+        ...(halted ? { error: 'Stopped before it finished: ' + words(threw) + '.' } : tape.error ? { error: tape.error } : {}),
+      };
+      if (o.out && !halted) {
+        const file = tape.id + '.tape.json';
+        try { saveTape(tape, join(o.out, 'tapes', file)); t.tape = file; }
+        catch (e) { today.events.push('A tape was not kept: ' + words(e)); }
+      }
+      today.turns.push(t);
+      if (threw !== undefined) throw threw;
+      return out as never;
+    },
+  };
+
+  const rules = sim.rules ?? [], firstHeld = new Map<Rule<S>, number>(), spentRules = new Set<Rule<S>>();
+  const days: DayRecord[] = [];
+  let stopped: Run['stopped'] = null, badRun = 0;
+
+  for (let d = 1; d <= asked && !stopped; d++) {
+    world.day = d;
+    world.date = clock.iso().slice(0, 10);
+    today = { day: d, date: world.date, events: [], turns: [], metrics: {}, checks: [], broken: [], verdict: 'unchecked', usd: 0 };
+    const paidBefore = spent, unpricedBefore = unpriced;
+    for (let s = 0; s < steps && !stopped; s++) {
+      for (const r of rules) {
+        let due = false;
+        if (r.when) {
+          if (!spentRules.has(r) && (firstHeld.has(r) || r.when(world))) {
+            if (!firstHeld.has(r)) firstHeld.set(r, clock.now());
+            due = clock.now() >= firstHeld.get(r)! + (r.afterDays ?? 0) * DAY_MS;
+            if (due) spentRules.add(r);
+          }
+        } else if (s === 0) due = typeof r.day === 'function' ? r.day(d) : r.day === d;
+        if (due) { today.events.push(r.name); await r.do(world); }
+      }
+      try {
+        await sim.tick(world);
+        if (sim.owner) await sim.owner(world);
+      } catch (e) {
+        if (e instanceof Halt) stopped = { day: d, why: e.message };
+        else today.events.push('The agent\'s beat failed: ' + words(e));
+      }
+      clock.advance(DAY_MS / steps);
+    }
+    today.usd = unpriced > unpricedBefore ? null : spent - paidBefore;
+    for (const [name, m] of Object.entries(sim.metrics ?? {})) {
+      const v = m.read(world);
+      today.metrics[name] = typeof v === 'number' && Number.isFinite(v) ? v : null;
+    }
+    if (stopped) today.verdict = 'unfinished';
+    else {
+      today.broken = sim.invariants ? sim.invariants(world) : [];
+      for (const c of sim.checks ?? []) {
+        let r: CheckOutcome;
+        try { const x = await c.run(today, world); r = typeof x === 'boolean' ? { pass: x } : { pass: !!x.pass, ...(x.note ? { note: String(x.note) } : {}) }; }
+        catch (e) { r = { pass: false, note: 'the check threw: ' + words(e) }; }
+        today.checks.push({ name: c.name, ...r });
+      }
+      today.verdict = today.broken.length || today.checks.some(c => !c.pass) ? 'bad' : today.checks.length ? 'good' : 'unchecked';
+    }
+    days.push(today);
+    o.onDay?.(today);
+    badRun = today.verdict === 'bad' ? badRun + 1 : 0;
+    if (!stopped && o.stopAfterBad && badRun >= o.stopAfterBad && d < asked) stopped = { day: d, why: badRun + ' bad day' + (badRun === 1 ? '' : 's') + ' in a row' };
+  }
+
+  const run: Run = {
+    v: 1, tool: 'fennec-simulations', name: sim.name, variant: o.variant ?? null, at: new Date().toISOString(), start: new Date(sim.start).toISOString(), seed, asked, days, stopped,
+    metrics: Object.fromEntries(Object.entries(sim.metrics ?? {}).map(([k, m]) => [k, { better: m.better, ...(m.unit ? { unit: m.unit } : {}) }])),
+    checks: (sim.checks ?? []).map(c => c.name),
+    totals: { good: days.filter(x => x.verdict === 'good').length, bad: days.filter(x => x.verdict === 'bad').length, turns, calls, cached, usd: unpriced ? null : spent, maxUsd: cap },
+  };
+  if (variant?.note) run.note = variant.note;
+  return run;
+}
