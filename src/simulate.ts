@@ -207,7 +207,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
       const tape = rec.finish(input, threw === undefined ? out : null, threw === undefined || halted ? undefined : threw);
       /* a reply from the cache was not paid for */
       for (const c of tape.calls) if (hits.has(c)) c.usd = 0;
-      tape.usd = tape.calls.every(c => c.usd !== null) ? tape.calls.reduce((s, c) => s + (c.usd ?? 0), 0) : null;
+      tape.usd = tape.calls.every(c => c.usd !== null || c.error !== undefined) ? tape.calls.reduce((s, c) => s + (c.usd ?? 0), 0) : null;
       const full = textOf(tape.output);
       const t: TurnRecord = {
         id: tape.id, kind, at: tape.at, text: full.length > TEXT_MAX ? full.slice(0, TEXT_MAX) + '\n(cut here: ' + (full.length - TEXT_MAX) + ' more characters, all on the tape)' : full,
