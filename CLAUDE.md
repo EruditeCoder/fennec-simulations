@@ -18,7 +18,11 @@ The source runs as it is under Node 24 (type stripping), so imports end in `.ts`
 
 - **A run is repeatable.** Nothing in `src/` reads the real clock for the simulated world or calls `Math.random`: time comes from
   the pretend clock and chance from the seeded dice. (`Run.at`, when the run was made, is the one real timestamp.)
-- **A day's order is fixed**: due rules, the beat, the owner, the clock moves; at the day's end metrics, invariants, checks.
+- **A day's order is fixed**: the step's scenario events (by hour), due rules, the beat, the owner, the clock moves; at the
+  day's end metrics, invariants, checks.
+- **The world is curated as data.** What can happen is code (`on` handlers); what happens when is a `scenario` (JSON) that a person
+  or their coding agent writes. An event of an unknown type is refused before anything runs.
+- **Every event carries its time and whose doing it was** (`world`, `person`, `agent`, `note`): the calendar is drawn from that.
 - **No number is guessed.** A cost is `null` when a paid call had no price; a metric with nothing to read is `null` and is drawn as
   a gap, never as zero.
 - **A cap that is hit is said.** A stopped run carries `stopped` with the day and the reason, and its last day is `unfinished`.

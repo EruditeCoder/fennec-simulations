@@ -15,6 +15,8 @@ answers back: orders arrive late, customers come and go, a strike starts on day 
 every metric gets a line across the days, and a second run of the same month shows what your change did to both.
 
 - **A verdict for every day**, from your own checks, and the days a metric went the wrong way are marked.
+- **Time you can see**: a calendar of the run, a cell a day, with what the world, the people and the agent did in it.
+- **A world you curate as data**: what happens on which day is a JSON file, so you or your coding agent can write a month.
 - **Run against run**: which days turned good, which turned bad, where each metric ends, and the first day the two runs part.
 - **Repeatable**: one seed drives every random choice, so the same run is the same run.
 - **You pay only for what changed**: a reply cache answers every request the agent has sent before. Change something that first
@@ -116,9 +118,46 @@ npx fennec-simulations compare <before> <after>         # two finished runs, sid
 
 With `--against`, the command exits 1 when a day that was good is bad or a metric ends worse, so it can gate a build.
 
+## Curating the world
+
+The world of a simulation has two parts. Its **vocabulary** is code, written once: the kinds of thing that can happen, as handlers.
+Its **scenario** is data: what happens, on which day, at which hour.
+
+```ts
+// in fennec.sim.ts: what can happen
+on: {
+  new_tickets: (world, data) => addTickets(world, data.count, data.about),
+  outage: (world, data) => { world.state.outage = data.on; },
+  manager_reply: (world, data) => decide(world, data.ticket, data.answer),
+},
+```
+
+```json
+[
+  { "day": 3, "hour": 9, "type": "new_tickets", "name": "A billing bug: 40 tickets about double charges.", "data": { "count": 40, "about": "double charge" } },
+  { "day": 3, "hour": 15, "type": "manager_reply", "name": "The manager approves the refunds.", "who": "person", "data": { "ticket": "all", "answer": "yes" } },
+  { "day": 11, "type": "outage", "name": "The order system goes down.", "data": { "on": true } },
+  { "day": 12, "hour": 14, "type": "outage", "name": "The order system is back.", "data": { "on": false } }
+]
+```
+
+Put the list in the simulation as `scenario`, or keep it in a file and pass it at run time:
+
+```sh
+npx fennec-simulations run --scenario scenarios/billing-bug.json
+npx fennec-simulations run --scenario scenarios/quiet-month.json --against runs/support-desk/<the billing-bug run>
+```
+
+A scenario file is the part to hand to a coding agent: "write a month in which a rival launches on day 6 and the answers the
+engines give about us get worse until we respond". The handlers stay as they are, the file changes, and the same agent can be run
+through as many months as you can describe. An event of a type the simulation has no handler for is refused before anything runs.
+
+Rules (`rules`, below) are for what follows from the state and cannot be dated in advance: "two days after a ticket goes
+unanswered, the customer writes again".
+
 ## How a day goes
 
-At each step of a day (one a day unless you set `stepsPerDay`): the rules that are due fire, the agent's beat runs, then the
+At each step of a day (one a day unless you set `stepsPerDay`): the scenario's events for that step happen, the rules that are due fire, the agent's beat runs, then the
 `owner`, then the clock moves on. At the day's end the metrics are read, the invariants are tested and the checks run. A day is
 **good** when every check passes, **bad** when one fails or an invariant breaks.
 
@@ -155,6 +194,7 @@ itself. To see that, run with `--no-cache` and another `--seed`.
 | `compareRuns(before, after)`, `worse(comparison)` | Run against run. |
 | `renderRun(run, before?)`, `writeRun(run, dir, before?)`, `loadRun(path)` | The report as one HTML file, and a run read back. |
 | `folderCache(dir)`, `memoryCache()` | The reply cache. |
+| `ScenarioEvent`, `SimEvent` | A curated event, and an event as a run records it (its time, whose doing it was, its words). |
 | `pretendClock(start)`, `dice(seed)` | The clock and the seeded dice, if you want them outside a simulation. |
 
 ## Runs hold what your agent saw
@@ -168,7 +208,7 @@ See [SECURITY.md](SECURITY.md).
 ```sh
 npm test                    # the tests
 npm run typecheck
-node scripts/mutations.mjs  # puts twelve real bugs into a copy of the code, one at a time, and expects the tests to catch each
+node scripts/mutations.mjs  # puts fourteen real bugs into a copy of the code, one at a time, and expects the tests to catch each
 ```
 
 ## License

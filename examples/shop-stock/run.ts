@@ -17,7 +17,7 @@ const now = await simulate(sim, { cache, out: join(here, 'runs', 'latest') });
 const page = writeRun(now, join(here, 'runs', 'latest'), before);
 
 const c = compareRuns(before, now);
-for (const d of now.days) console.log('day ' + String(d.day).padStart(2), d.verdict.padEnd(5), d.checks.filter(k => !k.pass).map(k => k.name + (k.note ? ' (' + k.note + ')' : '')).join(', ') || d.events.slice(0, 1).join(''));
+for (const d of now.days) console.log('day ' + String(d.day).padStart(2), d.verdict.padEnd(5), d.checks.filter(k => !k.pass).map(k => k.name + (k.note ? ' (' + k.note + ')' : '')).join(', ') || d.events.slice(0, 1).map(e => e.text).join(''));
 console.log('\nGood days: ' + before.totals.good + ' before, ' + now.totals.good + ' now. ' + c.fixed + ' turned good, ' + c.broke + ' turned bad.');
 for (const m of c.metrics) console.log(m.name + ': ' + m.before + ' before, ' + m.after + ' now (' + m.change + ').');
 console.log(now.totals.calls + ' model calls, ' + now.totals.cached + ' from the reply cache.');

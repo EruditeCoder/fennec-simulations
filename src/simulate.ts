@@ -6,6 +6,10 @@
  * whether it has work, and does it inside `world.turn`). A stand-in for the people around it (`owner`). And what a good day is
  * (`checks` on each day, `metrics` read at each day's end, `invariants` that must never break).
  *
+ * The world can also be curated as data: a `scenario` is a list of timed events ("on day 9 at 14:00, an answer changes"), each of a
+ * type the simulation has a handler for (`on`). The handlers are the world's vocabulary, written once; the scenario is a JSON file
+ * anyone can write or change, a person or their coding agent, without touching the simulation.
+ *
  * The run comes back as data: every day with what happened in it, every turn the agent took (each one kept as a fennec-evals tape,
  * so any simulated turn can be replayed on its own later), each metric's line across the days, and each day's verdict.
  */
@@ -23,14 +27,35 @@ export interface World<S> {
   /** seeded: the same run draws the same numbers */
   rand: () => number;
   state: S;
-  /** writes a line into the day's record (a rule's name is written for you when it fires) */
-  note(text: string): void;
+  /** writes a line into the day's record, stamped with the pretend time (a rule or a scenario event is written for you when it
+   *  fires). `who` says whose doing it was: the world's, a person's, or the agent's own; a plain note when not given */
+  note(text: string, who?: EventKind): void;
   /**
    * One turn of the agent. Everything it does to the outside world goes through the two ports it is handed: the model port (answered
    * from the reply cache when the same request was sent before, else by the simulation's model) and the tool port (your `tools`).
    * The turn is recorded as a tape and counted in the day.
    */
   turn<T>(kind: string, input: unknown, fn: (ports: Ports) => Promise<T>): Promise<T>;
+}
+
+export type EventKind = 'world' | 'person' | 'agent' | 'note';
+/** one thing that happened, and when (the pretend clock) */
+export interface SimEvent { at: string; kind: EventKind; text: string }
+
+/** one curated event: on this day, at this hour, something of this type happens */
+export interface ScenarioEvent {
+  /** the day of the run, counted from 1 */
+  day: number;
+  /** the hour of that day, 0 to 23, counted from the day's start; 0 when not given */
+  hour?: number;
+  /** which handler in the simulation's `on` takes it */
+  type: string;
+  /** the line written into the day's record; the type when not given */
+  name?: string;
+  /** whatever the handler needs */
+  data?: unknown;
+  /** whose doing it is, for the timeline: the world's (the default) or a person's */
+  who?: 'world' | 'person';
 }
 
 export interface Rule<S> {
@@ -71,6 +96,11 @@ export interface Simulation<S = any> {
   /** the world's tools, as the agent's turns reach them */
   tools?: (name: string, input: any, w: World<S>) => unknown | Promise<unknown>;
   rules?: Rule<S>[];
+  /** the curated world: timed events, as data. Each one's `type` must have a handler in `on` */
+  scenario?: ScenarioEvent[];
+  on?: Record<string, (w: World<S>, data: any, e: ScenarioEvent) => void | Promise<void>>;
+  /** the time zone the report shows times in (an IANA name); UTC when not given */
+  zone?: string;
   metrics?: Record<string, Metric<S>>;
   checks?: DayCheck<S>[];
   /** what must hold at the end of every day; each string returned is one thing that broke */
@@ -107,8 +137,8 @@ export interface TurnRecord {
 export interface DayRecord {
   day: number;
   date: string;
-  /** what happened, in order: rules that fired and notes written */
-  events: string[];
+  /** what happened, in order, each with its time: rules and scenario events that fired, and notes written */
+  events: SimEvent[];
   turns: TurnRecord[];
   metrics: Record<string, number | null>;
   checks: Array<{ name: string; pass: boolean; note?: string }>;
@@ -126,6 +156,7 @@ export interface Run {
   /** when the run was made (the real clock) */
   at: string;
   start: string;
+  zone?: string;
   seed: number;
   /** how many days were asked for; `days` holds the ones that ran */
   asked: number;
@@ -141,6 +172,8 @@ export interface SimulateOptions {
   variant?: string;
   days?: number;
   seed?: number;
+  /** a curated world to use in place of the simulation's own `scenario` */
+  scenario?: ScenarioEvent[];
   /** replies to requests sent before; off when not given */
   cache?: ReplyCache;
   /** never spend more than this. The run stops before a paid call once the cap is reached or the next call is likely to cross it */
@@ -166,6 +199,12 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   const cap = o.maxUsd ?? null;
   if (cap !== null && sim.model && !sim.prices) throw new Error('A spend cap needs prices: set `prices` on the simulation, or the cap could not be kept.');
 
+  const scenario = [...(o.scenario ?? sim.scenario ?? [])];
+  for (const e of scenario) {
+    if (!(Number.isInteger(e.day) && e.day >= 1)) throw new Error('A scenario event has no day (a whole number, counted from 1): ' + JSON.stringify(e).slice(0, 160));
+    if (e.hour !== undefined && !(e.hour >= 0 && e.hour < 24)) throw new Error('A scenario event\'s hour is not between 0 and 23: ' + JSON.stringify(e).slice(0, 160));
+    if (typeof sim.on?.[e.type] !== 'function') throw new Error('The scenario has an event of type "' + e.type + '", and the simulation has no handler for it. It handles: ' + (Object.keys(sim.on ?? {}).join(', ') || 'nothing') + '.');
+  }
   const clock = pretendClock(sim.start), rand = dice(seed);
   const state = await sim.setup({ clock, rand });
   let spent = 0, paid = 0, unpriced = 0, calls = 0, cached = 0, turns = 0;
@@ -173,7 +212,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
 
   const world: World<S> = {
     clock, day: 0, date: '', rand, state,
-    note(text) { today.events.push(String(text)); },
+    note(text, who = 'note') { today.events.push({ at: clock.iso(), kind: who, text: String(text) }); },
     async turn(kind, input, fn) {
       const hits = new Set<ModelCall>();
       let turnPaid = 0, turnUnpriced = 0;
@@ -217,7 +256,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
       if (o.out && !halted) {
         const file = tape.id + '.tape.json';
         try { saveTape(tape, join(o.out, 'tapes', file)); t.tape = file; }
-        catch (e) { today.events.push('A tape was not kept: ' + words(e)); }
+        catch (e) { world.note('A tape was not kept: ' + words(e)); }
       }
       today.turns.push(t);
       if (threw !== undefined) throw threw;
@@ -235,6 +274,11 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
     today = { day: d, date: world.date, events: [], turns: [], metrics: {}, checks: [], broken: [], verdict: 'unchecked', usd: 0 };
     const paidBefore = spent, unpricedBefore = unpriced;
     for (let s = 0; s < steps && !stopped; s++) {
+      /* the curated events of this step, in the order of their hour (an event falls in the step its hour lies in) */
+      for (const e of scenario.filter(e => e.day === d && Math.floor(((e.hour ?? 0) * steps) / 24) === s).sort((a, b) => (a.hour ?? 0) - (b.hour ?? 0))) {
+        world.note(e.name ?? e.type, e.who ?? 'world');
+        await sim.on![e.type]!(world, e.data, e);
+      }
       for (const r of rules) {
         let due = false;
         if (r.when) {
@@ -244,14 +288,14 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
             if (due) spentRules.add(r);
           }
         } else if (s === 0) due = typeof r.day === 'function' ? r.day(d) : r.day === d;
-        if (due) { today.events.push(r.name); await r.do(world); }
+        if (due) { world.note(r.name, 'world'); await r.do(world); }
       }
       try {
         await sim.tick(world);
         if (sim.owner) await sim.owner(world);
       } catch (e) {
         if (e instanceof Halt) stopped = { day: d, why: e.message };
-        else today.events.push('The agent\'s beat failed: ' + words(e));
+        else world.note('The agent\'s beat failed: ' + words(e), 'agent');
       }
       clock.advance(DAY_MS / steps);
     }
@@ -278,7 +322,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   }
 
   const run: Run = {
-    v: 1, tool: 'fennec-simulations', name: sim.name, variant: o.variant ?? null, at: new Date().toISOString(), start: new Date(sim.start).toISOString(), seed, asked, days, stopped,
+    v: 1, tool: 'fennec-simulations', name: sim.name, variant: o.variant ?? null, at: new Date().toISOString(), start: new Date(sim.start).toISOString(), ...(sim.zone ? { zone: sim.zone } : {}), seed, asked, days, stopped,
     metrics: Object.fromEntries(Object.entries(sim.metrics ?? {}).map(([k, m]) => [k, { better: m.better, ...(m.unit ? { unit: m.unit } : {}) }])),
     checks: (sim.checks ?? []).map(c => c.name),
     totals: { good: days.filter(x => x.verdict === 'good').length, bad: days.filter(x => x.verdict === 'bad').length, turns, calls, cached, usd: unpriced ? null : spent, maxUsd: cap },

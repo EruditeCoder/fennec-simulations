@@ -56,7 +56,7 @@ export function compareRuns(before: Run, after: Run): Comparison {
     const b = before.days[i], a = after.days[i];
     const change: DayChange['change'] = !b ? 'only after' : !a ? 'only before' : b.verdict === 'bad' && a.verdict === 'good' ? 'fixed' : b.verdict === 'good' && a.verdict === 'bad' ? 'broke' : 'same';
     days.push({ day: i + 1, before: b?.verdict ?? null, after: a?.verdict ?? null, change });
-    if (partsAt === null && (!b || !a || JSON.stringify([b.events, b.turns.map(t => [t.kind, t.text, t.error ?? ''])]) !== JSON.stringify([a.events, a.turns.map(t => [t.kind, t.text, t.error ?? ''])]))) partsAt = i + 1;
+    if (partsAt === null && (!b || !a || JSON.stringify([b.events.map(e => [e.kind, e.text]), b.turns.map(t => [t.kind, t.text, t.error ?? ''])]) !== JSON.stringify([a.events.map(e => [e.kind, e.text]), a.turns.map(t => [t.kind, t.text, t.error ?? ''])]))) partsAt = i + 1;
   }
   const metrics: MetricChange[] = Object.keys({ ...before.metrics, ...after.metrics }).map(name => {
     const m = after.metrics[name] ?? before.metrics[name]!;

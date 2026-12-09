@@ -4,10 +4,11 @@
  * call and nothing else here changes.
  *
  * Three prompts are tried. The first reorders an item only when it has run out. The second keeps five days of cover, which stops
- * the empty shelves, and then a supplier strike shows its flaw: it orders the same goods again every morning while they are late.
+ * the empty shelves, and then a supplier strike (one of four curated events in scenario.json) shows its flaw: it orders the same goods again every morning while they are late.
  * The third counts what is already on order.
  */
-import { defineSimulation, type World } from '../../src/index.ts';
+import { readFileSync } from 'node:fs';
+import { defineSimulation, type ScenarioEvent, type World } from '../../src/index.ts';
 import type { ModelPort, Ports } from 'fennec-evals';
 
 type Item = 'tent' | 'stove' | 'lamp';
@@ -81,7 +82,7 @@ const simulation = (prompt: string) => defineSimulation<Shop>({
   /* each morning: deliveries come in, then the agent takes its turn */
   tick: async world => {
     const s = world.state;
-    for (const o of s.onOrder.filter(o => o.arrives <= world.day)) { s.stock[o.item] += o.qty; world.note(o.qty + ' ' + o.item + 's arrived.'); }
+    for (const o of s.onOrder.filter(o => o.arrives <= world.day)) { s.stock[o.item] += o.qty; world.note(o.qty + ' ' + o.item + 's arrived.', 'world'); }
     s.onOrder = s.onOrder.filter(o => o.arrives > world.day);
     await world.turn('morning', { day: world.day }, morningTurn(prompt));
   },
@@ -110,17 +111,18 @@ const simulation = (prompt: string) => defineSimulation<Shop>({
       const want = Math.max(0, Math.round(ITEMS[item].demand * (item === 'lamp' && s.lampRush ? 3 : 1) + (world.rand() * 2 - 1) * 1.5));
       const sold = Math.min(want, s.stock[item]);
       s.stock[item] -= sold; s.cash += sold * ITEMS[item].price; today[item] = sold;
-      if (want > sold) { s.lost += want - sold; s.soldOutToday.push(item); world.note('Sold out of ' + item + 's: ' + (want - sold) + ' turned away.'); }
+      if (want > sold) { s.lost += want - sold; s.soldOutToday.push(item); world.note('Sold out of ' + item + 's: ' + (want - sold) + ' turned away.', 'world'); }
     }
     s.sold.push(today);
   },
 
-  rules: [
-    { name: 'A supplier strike begins: deliveries take 7 days.', day: 8, do: w => { w.state.leadDays = 7; } },
-    { name: 'The strike ends: deliveries take 3 days again.', day: 16, do: w => { w.state.leadDays = 3; } },
-    { name: 'A power cut in town: lamps sell three times as fast.', day: 20, do: w => { w.state.lampRush = true; } },
-    { name: 'The power is back.', day: 25, do: w => { w.state.lampRush = false; } },
-  ],
+  /* the world's vocabulary: what a curated event can do. What happens, and when, is in scenario.json, which anyone can change
+     (a person or their coding agent) without touching this file */
+  on: {
+    lead_time: (w, data: { days: number }) => { w.state.leadDays = data.days; },
+    lamp_rush: (w, data: { on: boolean }) => { w.state.lampRush = data.on; },
+  },
+  scenario: JSON.parse(readFileSync(new URL('./scenario.json', import.meta.url), 'utf8')) as ScenarioEvent[],
 
   metrics: {
     'customers turned away': { read: w => w.state.lost, better: 'down' },

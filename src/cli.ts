@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { folderCache } from './cache.ts';
 import { compareRuns, worse } from './compare.ts';
 import { loadRun, writeRun } from './report.ts';
-import { simulate, type Run, type Simulation } from './simulate.ts';
+import { simulate, type Run, type ScenarioEvent, type Simulation } from './simulate.ts';
 
 const HELP = `fennec-simulations: run an agent for many simulated days, grade each day, and compare run against run.
 
@@ -21,6 +21,7 @@ const HELP = `fennec-simulations: run an agent for many simulated days, grade ea
       --variant <name>      a variant named in the simulation
       --days <n>            how many days (default: the simulation's own)
       --seed <n>            the seed for the world's dice (default: the simulation's own, else 1)
+      --scenario <file>     a curated world: a JSON list of timed events, in place of the simulation's own
       --against <run>       an earlier run (its folder or run.json) to set this one against; exit 1 when this one is worse
       --max-usd <x>         never spend more than this; the run stops there and says so
       --stop-after-bad <n>  stop after n bad days in a row
@@ -43,6 +44,15 @@ async function loadSim(file: string | undefined): Promise<Simulation> {
   return sim;
 }
 
+/** a scenario file: a JSON list of events, or an object with an `events` list */
+function readScenario(file: string): ScenarioEvent[] {
+  if (!existsSync(file)) throw new Error('No scenario at ' + file + '.');
+  const j = JSON.parse(readFileSync(file, 'utf8')) as ScenarioEvent[] | { events?: ScenarioEvent[] };
+  const events = Array.isArray(j) ? j : j.events;
+  if (!Array.isArray(events)) throw new Error(file + ' must hold a list of events, or an object with an `events` list.');
+  return events;
+}
+
 const SIGN = { good: '+', bad: 'v', unchecked: 'o', unfinished: '-' } as const;
 
 function summary(run: Run): string {
@@ -54,7 +64,7 @@ function summary(run: Run): string {
 async function run(argv: string[]): Promise<number> {
   const { values: a } = parseArgs({
     args: argv,
-    options: { config: { type: 'string' }, variant: { type: 'string' }, days: { type: 'string' }, seed: { type: 'string' }, against: { type: 'string' }, 'max-usd': { type: 'string' }, 'stop-after-bad': { type: 'string' }, 'no-cache': { type: 'boolean' }, out: { type: 'string' } },
+    options: { config: { type: 'string' }, variant: { type: 'string' }, days: { type: 'string' }, seed: { type: 'string' }, against: { type: 'string' }, scenario: { type: 'string' }, 'max-usd': { type: 'string' }, 'stop-after-bad': { type: 'string' }, 'no-cache': { type: 'boolean' }, out: { type: 'string' } },
   });
   const sim = await loadSim(a.config);
   const whole = (v: string | undefined, name: string): number | undefined => { if (v === undefined) return undefined; const n = Number(v); if (!Number.isInteger(n) || n < 1) throw new Error('--' + name + ' takes a whole number, 1 or more.'); return n; };
@@ -64,9 +74,9 @@ async function run(argv: string[]): Promise<number> {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const out = resolve(a.out ?? join('runs', slug(sim.name), stamp + (a.variant ? '-' + slug(a.variant) : '')));
   const result = await simulate(sim, {
-    variant: a.variant, days: whole(a.days, 'days'), seed: a.seed !== undefined ? Number(a.seed) : undefined, maxUsd, stopAfterBad: whole(a['stop-after-bad'], 'stop-after-bad'), out,
+    variant: a.variant, days: whole(a.days, 'days'), scenario: a.scenario ? readScenario(resolve(a.scenario)) : undefined, seed: a.seed !== undefined ? Number(a.seed) : undefined, maxUsd, stopAfterBad: whole(a['stop-after-bad'], 'stop-after-bad'), out,
     cache: a['no-cache'] ? undefined : folderCache(resolve('runs', '.cache', slug(sim.name))),
-    onDay: d => process.stdout.write('  ' + SIGN[d.verdict] + ' day ' + String(d.day).padStart(2) + '  ' + d.date + '  ' + (d.checks.filter(c => !c.pass).map(c => c.name).join(', ') || d.events[0] || '') + '\n'),
+    onDay: d => process.stdout.write('  ' + SIGN[d.verdict] + ' day ' + String(d.day).padStart(2) + '  ' + d.date + '  ' + (d.checks.filter(c => !c.pass).map(c => c.name).join(', ') || d.events[0]?.text || '') + '\n'),
   });
   const page = writeRun(result, out, before);
   process.stdout.write('\n' + summary(result) + '\n');

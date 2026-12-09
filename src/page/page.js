@@ -28,6 +28,18 @@
     return s;
   }
 
+  /* whose doing a thing was: the world's is a diamond, a person's a square, the agent's a disc, a plain note a dash */
+  function who(kind) {
+    var s = sv('svg', { viewBox: '0 0 14 14', 'class': 'mk who', 'aria-hidden': 'true' });
+    if (kind === 'world') s.appendChild(sv('path', { d: 'M7 1.5L12.5 7 7 12.5 1.5 7z', fill: 'currentColor' }));
+    else if (kind === 'person') s.appendChild(sv('rect', { x: 2.5, y: 2.5, width: 9, height: 9, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8' }));
+    else if (kind === 'agent') s.appendChild(sv('circle', { cx: 7, cy: 7, r: 4.6, fill: 'currentColor' }));
+    else s.appendChild(sv('path', { d: 'M3.5 7h7', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round' }));
+    return s;
+  }
+  var WHO = { world: 'the world', person: 'a person', agent: 'the agent' };
+  function clock(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: R.zone || 'UTC' }); }
+
   function usd(n) { return n === null || n === undefined ? null : '$' + (n >= 1 ? n.toFixed(2) : n >= 0.01 ? n.toFixed(3) : n.toFixed(4)); }
   function count(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
   function num(v, unit) {
@@ -96,12 +108,47 @@
     }
     return add(el('div', 'lane'), el('span', null, label), marks);
   }
-  if (n && R.checks.length) {
-    add(main, el('h2', 'sec', 'Days'));
+  if (n && R.checks.length && B) {
+    add(main, el('h2', 'sec', 'Before and now, day for day'));
     var strip = el('section', 'strip' + (B ? '' : ' solo'));
     if (B) strip.appendChild(lane('Before', B, false));
     strip.appendChild(lane('Now', R, true));
     main.appendChild(strip);
+  }
+
+  /* ---- the calendar: time as it went, a cell a day, with what the world, the people and the agent did in it ---- */
+  if (n) {
+    add(main, el('h2', 'sec', 'The days as they went'));
+    var cal = el('section', 'cal');
+    var names7 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    names7.forEach(function (w) { cal.appendChild(el('div', 'wd', w)); });
+    var lead = (new Date(R.days[0].date + 'T12:00:00Z').getUTCDay() + 6) % 7;
+    for (var b0 = 0; b0 < lead; b0++) cal.appendChild(el('div', 'cell blank'));
+    R.days.forEach(function (d) {
+      var c = el('button', 'cell');
+      c.setAttribute('aria-label', 'Day ' + d.day + ', ' + dayDate(d.date) + ': ' + WORDS[d.verdict]);
+      c.onclick = function () { openDay(d.day); };
+      add(c, add(el('div', 'dayhd'), el('b', null, d.day), el('span', 'dt', dayDate(d.date).replace(/^\w+,? /, '')), mark(d.verdict)));
+      var lanes = el('div', 'lanes');
+      [['world', d.events.filter(function (e) { return e.kind === 'world'; }).length], ['person', d.events.filter(function (e) { return e.kind === 'person'; }).length], ['agent', d.turns.length]].forEach(function (l) {
+        if (!l[1]) return;
+        var lane = el('span', 'lane-' + l[0]);
+        lane.title = l[1] + ' by ' + WHO[l[0]];
+        for (var k = 0; k < Math.min(l[1], 4); k++) lane.appendChild(who(l[0]));
+        if (l[1] > 4) lane.appendChild(el('i', null, '+' + (l[1] - 4)));
+        lanes.appendChild(lane);
+      });
+      c.appendChild(lanes);
+      var firstWorld = d.events.filter(function (e) { return e.kind === 'world' || e.kind === 'person'; })[0];
+      if (firstWorld) c.appendChild(el('div', 'ev', firstWorld.text));
+      cal.appendChild(c);
+    });
+    main.appendChild(cal);
+    var key = el('div', 'calkey');
+    /* the key names only the marks this run drew */
+    var drew = { world: R.days.some(function (d) { return d.events.some(function (e) { return e.kind === 'world'; }); }), person: R.days.some(function (d) { return d.events.some(function (e) { return e.kind === 'person'; }); }), agent: R.totals.turns > 0 };
+    [['world', 'the world did something'], ['person', 'a person did'], ['agent', 'the agent took a turn']].forEach(function (k) { if (drew[k[0]]) add(key, add(el('span'), who(k[0]), document.createTextNode(k[1]))); });
+    main.appendChild(key);
   }
 
   /* ---- the metric lines ---- */
@@ -181,13 +228,13 @@
     if (d.events.length) {
       add(box, el('h2', null, 'What happened'));
       var ul = el('ul', 'events');
-      d.events.forEach(function (e) { ul.appendChild(el('li', null, e)); });
+      d.events.forEach(function (e) { ul.appendChild(add(el('li'), el('span', 'tm mono', clock(e.at)), who(e.kind), el('span', null, e.text))); });
       box.appendChild(ul);
     }
     add(box, el('h2', null, d.turns.length ? (d.turns.length === 1 ? 'The agent\'s turn' : 'The agent\'s ' + d.turns.length + ' turns') : 'The agent took no turn'));
     d.turns.forEach(function (tr) {
       var card = el('div', 'turn'), hd = el('div', 'hd');
-      add(hd, el('span', 'chip', tr.kind), el('span', null, count(tr.calls, 'model call') + (tr.cached ? ', ' + tr.cached + ' from the cache' : '')), tr.tools.length ? el('span', null, '· ' + tr.tools.join(', ')) : null, tr.usd !== null && tr.usd > 0 ? el('span', null, '· ' + usd(tr.usd)) : null);
+      add(hd, el('span', 'tm mono', clock(tr.at)), el('span', 'chip', tr.kind), el('span', null, count(tr.calls, 'model call') + (tr.cached ? ', ' + tr.cached + ' from the cache' : '')), tr.tools.length ? el('span', null, '· ' + tr.tools.join(', ')) : null, tr.usd !== null && tr.usd > 0 ? el('span', null, '· ' + usd(tr.usd)) : null);
       add(card, hd, tr.error ? el('div', 'err', tr.error) : null, tr.text ? el('pre', null, tr.text) : null);
       box.appendChild(card);
     });
@@ -211,7 +258,7 @@
       row.setAttribute('aria-label', 'Day ' + d.day + ': ' + WORDS[d.verdict]);
       rows[d.day] = row;
       var fails = d.checks.filter(function (k) { return !k.pass; }).map(function (k) { return k.name + (k.note ? ' (' + k.note + ')' : ''); }).concat(d.broken);
-      var why = fails.length ? fails.join(' · ') : d.events.length ? d.events.join(' · ') : d.turns.length ? count(d.turns.length, 'turn') : 'Nothing happened.';
+      var why = fails.length ? fails.join(' · ') : d.events.length ? d.events.map(function (e) { return e.text; }).join(' · ') : d.turns.length ? count(d.turns.length, 'turn') : 'Nothing happened.';
       var id = add(el('div', 'id'), el('b', null, 'Day ' + d.day), el('span', 'quiet', dayDate(d.date)));
       var was = el('span', 'fig');
       if (B && B.days[i] && B.days[i].verdict !== d.verdict) add(was, add(el('span', 'was-now'), document.createTextNode('was '), mark(B.days[i].verdict)));

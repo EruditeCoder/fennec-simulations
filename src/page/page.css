@@ -187,3 +187,33 @@ ul.events li { padding: 5px 0 5px 12px; border-left: 2px solid var(--line); marg
   .strip .lane { grid-template-columns: 46px minmax(0, 1fr); }
   .metric .end { font-size: 28px; }
 }
+
+/* ---- the calendar: a cell a day, a week a row ---- */
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.cal .wd { font-size: 12px; color: var(--g2); padding: 0 2px 2px; }
+.cal .cell { display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 92px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--s1); min-width: 0; }
+.cal .cell.blank { border-style: dashed; background: none; }
+.cal button.cell:hover { border-color: var(--line-2); }
+.cal .dayhd { display: flex; align-items: center; gap: 7px; }
+.cal .dayhd b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.cal .dayhd .dt { flex: 1; min-width: 0; font-size: 12px; color: var(--g2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal .lanes { display: flex; flex-wrap: wrap; gap: 4px 9px; }
+.cal .lanes > span { display: inline-flex; align-items: center; gap: 2px; }
+.cal .lanes i { font-style: normal; font-size: 11px; color: var(--g2); margin-left: 2px; }
+.cal .ev { font-size: 12.5px; line-height: 1.35; color: var(--g1); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+svg.mk.who { width: 10px; height: 10px; color: var(--g1); }
+.lane-agent svg.mk.who { color: var(--ink); }
+.calkey { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 2px 0; font-size: 12px; color: var(--g2); }
+.calkey span { display: inline-flex; align-items: center; gap: 6px; }
+ul.events li { display: grid; grid-template-columns: 44px 12px minmax(0, 1fr); align-items: baseline; gap: 8px; }
+ul.events li svg.mk.who { align-self: center; }
+.tm { color: var(--g2); font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  .cal { gap: 4px; }
+  .cal .cell { min-height: 62px; padding: 7px 6px; gap: 5px; border-radius: 9px; }
+  .cal .dayhd { gap: 4px; justify-content: space-between; }
+  .cal .dayhd svg.mk { width: 11px; height: 11px; }
+  .cal .dayhd .dt, .cal .ev { display: none; }
+  .cal .lanes { gap: 3px 5px; }
+  svg.mk.who { width: 8px; height: 8px; }
+}

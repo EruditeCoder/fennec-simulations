@@ -1,0 +1,6 @@
+[
+  { "day": 8, "type": "lead_time", "name": "A supplier strike begins: deliveries take 7 days.", "data": { "days": 7 } },
+  { "day": 16, "type": "lead_time", "name": "The strike ends: deliveries take 3 days again.", "data": { "days": 3 } },
+  { "day": 20, "type": "lamp_rush", "name": "A power cut in town: lamps sell three times as fast.", "data": { "on": true } },
+  { "day": 25, "type": "lamp_rush", "name": "The power is back.", "data": { "on": false } }
+]

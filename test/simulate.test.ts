@@ -66,9 +66,39 @@ test('rules: one fires on its day, one on every day its test names, one a set ti
   ] }));
   /* a condition is looked at when a step begins: the total passed 12 during day 2, so it is first seen holding on day 3, and two
      days after that is day 5. From then the counter is closed and the agent takes no turn */
-  assert.deepEqual(run.days.map(d => d.events.filter(e => !e.startsWith('added'))), [['Every other day.'], ['A bonus arrives.'], ['Every other day.'], [], ['Every other day.', 'The counter closes.'], []]);
+  assert.deepEqual(run.days.map(d => d.events.filter(e => !e.text.startsWith('added')).map(e => e.text)), [['Every other day.'], ['A bonus arrives.'], ['Every other day.'], [], ['Every other day.', 'The counter closes.'], []]);
   assert.deepEqual(run.days.map(d => d.turns.length), [1, 1, 1, 1, 0, 0]);
   assert.deepEqual(run.days.map(d => d.metrics.total), [1, 12, 13, 14, 14, 14]);
+});
+
+test('a scenario: each curated event fires on its day in the step its hour lies in, in hour order, stamped with the pretend time', async () => {
+  const sim = counter('s', {
+    stepsPerDay: 4, // steps at 09:00, 15:00, 21:00, 03:00
+    on: { gift: (w, data) => { w.state.total += data.n; }, visit: () => {} },
+    scenario: [
+      { day: 2, hour: 13, type: 'gift', name: 'A late gift of 5.', data: { n: 5 } },
+      { day: 2, hour: 7, type: 'gift', name: 'An early gift of 100.', data: { n: 100 } },
+      { day: 2, hour: 12, type: 'visit', who: 'person' },
+      { day: 9, type: 'gift', data: { n: 1000 } },
+    ],
+  });
+  const run = await simulate(sim, { days: 3 });
+  const curated = run.days.map(d => d.events.filter(e => e.kind !== 'note').map(e => [e.at.slice(11, 16), e.kind, e.text]));
+  /* hour 7 lies in the second step (15:00), hours 12 and 13 in the third (21:00); a day the run never reaches never fires */
+  assert.deepEqual(curated, [[], [['15:00', 'world', 'An early gift of 100.'], ['21:00', 'person', 'visit'], ['21:00', 'world', 'A late gift of 5.']], []]);
+  assert.deepEqual(run.days.map(d => d.metrics.total), [4, 113, 117]);
+  /* a scenario passed at run time takes the place of the simulation's own */
+  const other = await simulate(sim, { days: 3, scenario: [{ day: 1, type: 'gift', data: { n: 7 } }] });
+  assert.deepEqual(other.days.map(d => d.metrics.total), [11, 15, 19]);
+});
+
+test('a scenario naming a type the simulation cannot handle is refused before anything runs, with the types it can', async () => {
+  let ran = 0;
+  const sim = counter('s', { on: { gift: () => {} }, scenario: [{ day: 1, type: 'strike' }], setup: () => { ran++; return { total: 0, asked: [], closed: false }; } });
+  await assert.rejects(simulate(sim), /type "strike", and the simulation has no handler for it\. It handles: gift\./);
+  assert.equal(ran, 0);
+  await assert.rejects(simulate(counter('s', { on: { gift: () => {} }, scenario: [{ day: 0, type: 'gift' }] })), /has no day/);
+  await assert.rejects(simulate(counter('s', { on: { gift: () => {} }, scenario: [{ day: 1, hour: 30, type: 'gift' }] })), /hour is not between 0 and 23/);
 });
 
 test('a metric with nothing to read is a gap, never a zero', async () => {
@@ -92,7 +122,7 @@ test('the reply cache: a second run of the same simulation pays for nothing, and
   const offline = await simulate(counter('s', { model: undefined }), { cache });
   assert.equal(offline.totals.cached, 6);
   const lost = await simulate(counter('never sent', { model: undefined }), { cache, days: 1 });
-  assert.match(lost.days[0]!.events.join(), /no model, and the reply cache has no answer/);
+  assert.match(lost.days[0]!.events.map(e => e.text).join(), /no model, and the reply cache has no answer/);
 });
 
 test('the spend cap: the run stops before the call that would cross it, says so, and keeps the days it finished', async () => {
@@ -114,7 +144,7 @@ test('a turn that throws is a fact of its day, and the run goes on', async () =>
   const run = await simulate(counter('s', { model: async req => { if (req.day === 2) throw new Error('the model is down'); return says(() => 1)(req); } }));
   assert.equal(run.days.length, 6);
   assert.equal(run.days[1]!.turns[0]!.error, 'the model is down');
-  assert.match(run.days[1]!.events.join(), /The agent's beat failed: the model is down/);
+  assert.match(run.days[1]!.events.map(e => e.kind + ' ' + e.text).join(), /agent The agent's beat failed: the model is down/);
   assert.deepEqual(run.days.map(d => d.metrics.total), [1, 1, 2, 3, 4, 5]);
 });
 
