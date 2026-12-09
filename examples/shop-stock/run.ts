@@ -21,5 +21,7 @@ for (const d of now.days) console.log('day ' + String(d.day).padStart(2), d.verd
 console.log('\nGood days: ' + before.totals.good + ' before, ' + now.totals.good + ' now. ' + c.fixed + ' turned good, ' + c.broke + ' turned bad.');
 for (const m of c.metrics) console.log(m.name + ': ' + m.before + ' before, ' + m.after + ' now (' + m.change + ').');
 console.log(now.totals.calls + ' model calls, ' + now.totals.cached + ' from the reply cache.');
+const said = now.days.flatMap(d => d.decisions).reduce((m, x) => { const a = String(x.answer.answer); m[a] = (m[a] ?? 0) + 1; return m; }, {} as Record<string, number>);
+console.log('The owner (a played part) was asked ' + now.days.flatMap(d => d.decisions).length + ' times: ' + Object.entries(said).map(([a, n]) => a + ' ' + n).join(', ') + '.');
 console.log('\nReport: ' + page);
 console.log(worse(c) ? 'Something ended worse: in CI this run would fail.' : 'Nothing ended worse.');

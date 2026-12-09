@@ -10,11 +10,16 @@
  * type the simulation has a handler for (`on`). The handlers are the world's vocabulary, written once; the scenario is a JSON file
  * anyone can write or change, a person or their coding agent, without touching the simulation.
  *
+ * And a part of the world can be PLAYED: an `actor` is a person or the world itself, played by a model from a brief you write, and
+ * asked to decide at the points where a rule would be a guess (`world.decide`; see actors.ts). A scenario event of type `decide`
+ * forces a decision, and one of type `brief` changes an actor's instructions from that moment on.
+ *
  * The run comes back as data: every day with what happened in it, every turn the agent took (each one kept as a fennec-evals tape,
  * so any simulated turn can be replayed on its own later), each metric's line across the days, and each day's verdict.
  */
 import { join } from 'node:path';
 import { costOf, readModel, readUsage, recorder, saveTape, textOf, type ModelCall, type ModelPort, type Ports, type Prices, type Usage } from 'fennec-evals';
+import { actorPrompt, cut, readObject, shapeProblem, type Actor, type ActorModel, type DecidedBy, type Decision, type DecisionRecord } from './actors.ts';
 import type { ReplyCache } from './cache.ts';
 import { DAY_MS, dice, pretendClock, type Clock } from './clock.ts';
 
@@ -36,11 +41,20 @@ export interface World<S> {
    * The turn is recorded as a tape and counted in the day.
    */
   turn<T>(kind: string, input: unknown, fn: (ports: Ports) => Promise<T>): Promise<T>;
+  /**
+   * Asks an actor to decide (a `decisions` entry of the simulation). The answer has the decision's shape, plus `why` (the reason
+   * given) and `by` (who decided: the actor's model, the scenario, or the decision's own rule). It is recorded in the day.
+   */
+  decide<A = Record<string, any>>(decision: string, context: unknown): Promise<A & { why: string; by: DecidedBy }>;
 }
 
 export type EventKind = 'world' | 'person' | 'agent' | 'note';
 /** one thing that happened, and when (the pretend clock) */
-export interface SimEvent { at: string; kind: EventKind; text: string }
+export interface SimEvent {
+  at: string; kind: EventKind; text: string;
+  /** set when the line is an actor's decision: who decided (the actor's model, the scenario, or the decision's own rule) */
+  by?: DecidedBy;
+}
 
 /** one curated event: on this day, at this hour, something of this type happens */
 export interface ScenarioEvent {
@@ -99,6 +113,12 @@ export interface Simulation<S = any> {
   /** the curated world: timed events, as data. Each one's `type` must have a handler in `on` */
   scenario?: ScenarioEvent[];
   on?: Record<string, (w: World<S>, data: any, e: ScenarioEvent) => void | Promise<void>>;
+  /** the played parts: a person or the world, each played from a brief (actors.ts) */
+  actors?: Record<string, Actor>;
+  /** what an actor can be asked to decide, by name */
+  decisions?: Record<string, Decision<World<S>, any, any>>;
+  /** the model that plays the actors. Without it every decision is made by its own fallback rule, and the run costs nothing more */
+  actorModel?: ActorModel;
   /** the time zone the report shows times in (an IANA name); UTC when not given */
   zone?: string;
   metrics?: Record<string, Metric<S>>;
@@ -140,6 +160,8 @@ export interface DayRecord {
   /** what happened, in order, each with its time: rules and scenario events that fired, and notes written */
   events: SimEvent[];
   turns: TurnRecord[];
+  /** what the actors decided, in order */
+  decisions: DecisionRecord[];
   metrics: Record<string, number | null>;
   checks: Array<{ name: string; pass: boolean; note?: string }>;
   /** invariants that did not hold at the day's end */
@@ -165,7 +187,18 @@ export interface Run {
   stopped: { day: number; why: string } | null;
   metrics: Record<string, { better: 'up' | 'down'; unit?: string }>;
   checks: string[];
-  totals: { good: number; bad: number; turns: number; calls: number; cached: number; usd: number | null; maxUsd: number | null };
+  /** the played parts as the run had them: each one's brief, and what a scenario added to it and when */
+  actors: Record<string, { plays: 'person' | 'world'; name: string; brief: string; added: Array<{ day: number; text: string }> }>;
+  totals: {
+    good: number; bad: number; turns: number; calls: number; cached: number;
+    /** dollars paid in all: the agent's model calls and the actors' */
+    usd: number | null;
+    maxUsd: number | null;
+    /** how many decisions each of the three made */
+    decided: Record<DecidedBy, number>;
+    /** of `usd`, what the actors' model cost; null when one of its calls had no cost given */
+    actorUsd: number | null;
+  };
 }
 
 export interface SimulateOptions {
@@ -203,16 +236,80 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   for (const e of scenario) {
     if (!(Number.isInteger(e.day) && e.day >= 1)) throw new Error('A scenario event has no day (a whole number, counted from 1): ' + JSON.stringify(e).slice(0, 160));
     if (e.hour !== undefined && !(e.hour >= 0 && e.hour < 24)) throw new Error('A scenario event\'s hour is not between 0 and 23: ' + JSON.stringify(e).slice(0, 160));
-    if (typeof sim.on?.[e.type] !== 'function') throw new Error('The scenario has an event of type "' + e.type + '", and the simulation has no handler for it. It handles: ' + (Object.keys(sim.on ?? {}).join(', ') || 'nothing') + '.');
+    /* two types are the simulation's own: `decide` forces a decision, `brief` changes an actor's instructions */
+    if (e.type === 'decide') {
+      const f = (e.data ?? {}) as { decision?: string; answer?: unknown };
+      const dec = sim.decisions?.[String(f.decision)];
+      if (!dec) throw new Error('A scenario event forces the decision "' + String(f.decision) + '", and the simulation has no such decision. It has: ' + (Object.keys(sim.decisions ?? {}).join(', ') || 'none') + '.');
+      const bad = shapeProblem(dec.answer, f.answer);
+      if (bad) throw new Error('A scenario event forces the decision "' + f.decision + '" with an answer that is not one: ' + bad + '.');
+      continue;
+    }
+    if (e.type === 'brief') {
+      const f = (e.data ?? {}) as { actor?: string; add?: unknown; replace?: unknown };
+      if (!sim.actors?.[String(f.actor)]) throw new Error('A scenario event briefs the actor "' + String(f.actor) + '", and the simulation has no such actor. It has: ' + (Object.keys(sim.actors ?? {}).join(', ') || 'none') + '.');
+      if (typeof f.add !== 'string' && typeof f.replace !== 'string') throw new Error('A scenario event of type brief gives the words to `add` to the actor\'s brief, or to `replace` it with.');
+      continue;
+    }
+    if (typeof sim.on?.[e.type] !== 'function') throw new Error('The scenario has an event of type "' + e.type + '", and the simulation has no handler for it. It handles: ' + (Object.keys(sim.on ?? {}).join(', ') || 'nothing') + ' (and decide and brief, which are built in).');
   }
+  for (const [name, dec] of Object.entries(sim.decisions ?? {})) if (!sim.actors?.[dec.by]) throw new Error('The decision "' + name + '" is made by "' + dec.by + '", and the simulation has no such actor.');
   const clock = pretendClock(sim.start), rand = dice(seed);
   const state = await sim.setup({ clock, rand });
   let spent = 0, paid = 0, unpriced = 0, calls = 0, cached = 0, turns = 0;
+  /* the played parts: each one's brief as it stands, what it has decided (its memory), and what the scenario has forced */
+  const parts = new Map(Object.entries(sim.actors ?? {}).map(([k, a]) => [k, { actor: { ...a }, added: [] as Array<{ day: number; text: string }>, soFar: [] as string[] }]));
+  const forced: Array<{ decision: string; answer: Record<string, unknown>; times: number; when?: string }> = [];
+  const decided: Record<DecidedBy, number> = { model: 0, scenario: 0, rule: 0 };
+  const chances = dice((seed ^ 0x5bd1e995) >>> 0);
+  let actorSpent = 0, actorUnpriced = 0;
+  const whenNow = (): string => 'day ' + world.day + ' of ' + asked + ', ' + new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: sim.zone ?? 'UTC' }).format(clock.date()) + (sim.zone ? '' : ' UTC');
   let today: DayRecord = null as unknown as DayRecord;
 
   const world: World<S> = {
     clock, day: 0, date: '', rand, state,
     note(text, who = 'note') { today.events.push({ at: clock.iso(), kind: who, text: String(text) }); },
+    async decide(name, context) {
+      const dec = sim.decisions?.[name];
+      if (!dec) throw new Error('The simulation has no decision named "' + name + '". It has: ' + (Object.keys(sim.decisions ?? {}).join(', ') || 'none') + '.');
+      const part = parts.get(dec.by)!, shown = dec.show ? dec.show(context, world) : context, shownText = cut(shown, 600);
+      /* the chance is drawn for every decision, whoever decides, so the dice stay in step when a scenario or a rule takes one over.
+         Decisions have dice of their own: asking an actor one more thing never changes what the world's own dice roll next */
+      const chance = chances();
+      const rec: DecisionRecord = { at: clock.iso(), actor: dec.by, decision: name, shown: shownText, answer: {}, why: '', by: 'rule', chance, usd: 0 };
+      const usable = (v: unknown): string | null => shapeProblem(dec.answer, v) ?? (dec.check ? dec.check(v as never, context, world) : null);
+      const i = forced.findIndex(f => f.decision === name && (!f.when || JSON.stringify(shown ?? null).toLowerCase().includes(f.when.toLowerCase())));
+      if (i >= 0) {
+        const f = forced[i]!;
+        if (--f.times <= 0) forced.splice(i, 1);
+        rec.answer = { ...f.answer }; rec.by = 'scenario'; rec.why = typeof f.answer.why === 'string' ? f.answer.why : 'The scenario said so.';
+      } else if (sim.actorModel) {
+        let again: string | undefined;
+        for (let attempt = 0; attempt < 2 && rec.by !== 'model'; attempt++) {
+          const prompt = actorPrompt({ actor: part.actor, decision: dec, name, shown, chance, when: whenNow(), added: part.added.map(a => 'day ' + a.day + ': ' + a.text), so_far: part.soFar, again });
+          const key = { actor: dec.by, ...prompt };
+          let reply = o.cache?.get(key) as string | { text: string; usd?: number | null } | undefined;
+          if (reply === undefined) {
+            if (cap !== null && spent >= cap) throw new Halt('the spend cap of $' + cap.toFixed(2) + ' ($' + spent.toFixed(2) + ' spent)');
+            reply = await sim.actorModel(prompt, dec.by);
+            const usd = typeof reply === 'string' ? null : reply.usd ?? null;
+            if (usd === null) { actorUnpriced++; rec.usd = null; } else { spent += usd; actorSpent += usd; if (rec.usd !== null) rec.usd += usd; }
+            o.cache?.put(key, reply);
+          }
+          const got = readObject(typeof reply === 'string' ? reply : reply.text);
+          again = got === undefined ? 'it was not a JSON object' : usable(got) ?? undefined;
+          if (again === undefined) { const { why, ...rest } = got as Record<string, unknown>; rec.answer = rest; rec.why = typeof why === 'string' ? why : ''; rec.by = 'model'; }
+        }
+        if (rec.by !== 'model') rec.note = 'The model\'s answer was not used: ' + again + '.';
+      }
+      if (rec.by === 'rule') { rec.answer = { ...dec.fallback(context as never, world) }; rec.why = sim.actorModel ? 'By the decision\'s own rule.' : 'By the decision\'s own rule: no model plays this part.'; }
+      decided[rec.by]++;
+      today.decisions.push(rec);
+      const said = dec.say ? dec.say(rec.answer as never, context as never) : name + ': ' + cut(rec.answer, 200);
+      part.soFar.push('day ' + world.day + ': ' + said + (rec.why && rec.by === 'model' ? ' (' + rec.why + ')' : ''));
+      today.events.push({ at: clock.iso(), kind: part.actor.plays === 'world' ? 'world' : 'person', text: (part.actor.name ?? dec.by) + ': ' + said + (rec.why && rec.by !== 'rule' ? ' (' + rec.why + ')' : ''), by: rec.by });
+      return { ...rec.answer, why: rec.why, by: rec.by } as never;
+    },
     async turn(kind, input, fn) {
       const hits = new Set<ModelCall>();
       let turnPaid = 0, turnUnpriced = 0;
@@ -271,14 +368,29 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   for (let d = 1; d <= asked && !stopped; d++) {
     world.day = d;
     world.date = clock.iso().slice(0, 10);
-    today = { day: d, date: world.date, events: [], turns: [], metrics: {}, checks: [], broken: [], verdict: 'unchecked', usd: 0 };
-    const paidBefore = spent, unpricedBefore = unpriced;
+    today = { day: d, date: world.date, events: [], turns: [], decisions: [], metrics: {}, checks: [], broken: [], verdict: 'unchecked', usd: 0 };
+    const paidBefore = spent, unpricedBefore = unpriced, actorUnpricedBefore = actorUnpriced;
     for (let s = 0; s < steps && !stopped; s++) {
       /* the curated events of this step, in the order of their hour (an event falls in the step its hour lies in) */
       for (const e of scenario.filter(e => e.day === d && Math.floor(((e.hour ?? 0) * steps) / 24) === s).sort((a, b) => (a.hour ?? 0) - (b.hour ?? 0))) {
+        if (e.type === 'decide') {
+          const f = e.data as { decision: string; answer: Record<string, unknown>; times?: number; when?: string };
+          forced.push({ decision: f.decision, answer: f.answer, times: Math.max(1, Math.floor(f.times ?? 1)), ...(f.when ? { when: f.when } : {}) });
+          world.note(e.name ?? 'The scenario decides the next "' + f.decision + '"' + (f.when ? ' about "' + f.when + '"' : '') + '.', 'note');
+          continue;
+        }
+        if (e.type === 'brief') {
+          const f = e.data as { actor: string; add?: string; replace?: string }, part = parts.get(f.actor)!;
+          if (typeof f.replace === 'string') { part.actor.brief = f.replace; part.added.push({ day: d, text: 'The brief was replaced: ' + f.replace }); }
+          else part.added.push({ day: d, text: f.add! });
+          world.note(e.name ?? 'New instructions for ' + (part.actor.name ?? f.actor) + '.', 'note');
+          continue;
+        }
         world.note(e.name ?? e.type, e.who ?? 'world');
-        await sim.on![e.type]!(world, e.data, e);
+        try { await sim.on![e.type]!(world, e.data, e); }
+        catch (err) { if (err instanceof Halt) { stopped = { day: d, why: err.message }; break; } throw err; }
       }
+      if (stopped) break;
       for (const r of rules) {
         let due = false;
         if (r.when) {
@@ -299,7 +411,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
       }
       clock.advance(DAY_MS / steps);
     }
-    today.usd = unpriced > unpricedBefore ? null : spent - paidBefore;
+    today.usd = unpriced > unpricedBefore || actorUnpriced > actorUnpricedBefore ? null : spent - paidBefore;
     for (const [name, m] of Object.entries(sim.metrics ?? {})) {
       const v = m.read(world);
       today.metrics[name] = typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -325,7 +437,11 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
     v: 1, tool: 'fennec-simulations', name: sim.name, variant: o.variant ?? null, at: new Date().toISOString(), start: new Date(sim.start).toISOString(), ...(sim.zone ? { zone: sim.zone } : {}), seed, asked, days, stopped,
     metrics: Object.fromEntries(Object.entries(sim.metrics ?? {}).map(([k, m]) => [k, { better: m.better, ...(m.unit ? { unit: m.unit } : {}) }])),
     checks: (sim.checks ?? []).map(c => c.name),
-    totals: { good: days.filter(x => x.verdict === 'good').length, bad: days.filter(x => x.verdict === 'bad').length, turns, calls, cached, usd: unpriced ? null : spent, maxUsd: cap },
+    actors: Object.fromEntries([...parts].map(([k, p]) => [k, { plays: p.actor.plays, name: p.actor.name ?? k, brief: sim.actors![k]!.brief, added: p.added }])),
+    totals: {
+      good: days.filter(x => x.verdict === 'good').length, bad: days.filter(x => x.verdict === 'bad').length, turns, calls, cached,
+      usd: unpriced || actorUnpriced ? null : spent, maxUsd: cap, decided, actorUsd: actorUnpriced ? null : actorSpent,
+    },
   };
   if (variant?.note) run.note = variant.note;
   return run;

@@ -3,12 +3,16 @@
  * script that follows the rules it finds in its prompt, so every run is free and repeatable. Swap `scriptedModel` for a real model
  * call and nothing else here changes.
  *
+ * The shop's owner is a PLAYED PART: every order goes to the owner for a yes, and the owner decides from a brief ("refuse an order
+ * the shop cannot pay for"). Here a script plays the owner too, so the example stays free; with a real model you would write only
+ * the brief.
+ *
  * Three prompts are tried. The first reorders an item only when it has run out. The second keeps five days of cover, which stops
  * the empty shelves, and then a supplier strike (one of four curated events in scenario.json) shows its flaw: it orders the same goods again every morning while they are late.
  * The third counts what is already on order.
  */
 import { readFileSync } from 'node:fs';
-import { defineSimulation, type ScenarioEvent, type World } from '../../src/index.ts';
+import { defineSimulation, type ActorModel, type ScenarioEvent, type World } from '../../src/index.ts';
 import type { ModelPort, Ports } from 'fennec-evals';
 
 type Item = 'tent' | 'stove' | 'lamp';
@@ -42,8 +46,10 @@ const scriptedModel: ModelPort = async (request: { model: string; system: string
   const reply = (content: Block[], stop: string) => ({ model: request.model, content, stop_reason: stop, usage: { input_tokens: sizeOf(request), output_tokens: sizeOf(content) } });
   if (!results.length) return reply([{ type: 'tool_use', id: 'call_1', name: 'stock_report', input: {} }], 'tool_use');
   if (results.length > 1) {
-    const placed = results.slice(1).map(r => JSON.parse(r.content!) as { item: string; qty: number });
-    return reply([{ type: 'text', text: 'Ordered ' + placed.map(p => p.qty + ' ' + p.item + 's').join(', ') + '.' }], 'end_turn');
+    const asked = results.slice(1).map(r => JSON.parse(r.content!) as { item: string; qty: number; refused?: string });
+    const placed = asked.filter(p => !p.refused), refused = asked.filter(p => p.refused);
+    const text = [placed.length ? 'Ordered ' + placed.map(p => p.qty + ' ' + p.item + 's').join(', ') + '.' : '', refused.length ? 'The owner refused ' + refused.map(p => p.qty + ' ' + p.item + 's').join(', ') + '.' : ''].filter(Boolean).join(' ');
+    return reply([{ type: 'text', text }], 'end_turn');
   }
   const report = JSON.parse(results[0]!.content!) as { stock: Record<Item, number>; on_order: Record<Item, number>; daily_sales: Record<Item, number> };
   const cover = Number(/Keep (\d+) days of cover/.exec(request.system)?.[1] ?? 0), counts = /Count what is on order/.test(request.system);
@@ -54,6 +60,14 @@ const scriptedModel: ModelPort = async (request: { model: string; system: string
     if (qty > 0) orders.push({ type: 'tool_use', id: 'call_' + (orders.length + 2), name: 'place_order', input: { item, qty } });
   }
   return orders.length ? reply(orders, 'tool_use') : reply([{ type: 'text', text: 'Nothing to order today.' }], 'end_turn');
+};
+
+/* ---- the stand-in for the model that plays the owner: it keeps the brief below, as a model would. With a real model, this function
+   is one call to it and the brief does the rest ---- */
+const scriptedOwner: ActorModel = async prompt => {
+  const shown = JSON.parse(/WHAT YOU ARE SHOWN\n([\s\S]*?)\n\nCHANCE/.exec(prompt.user)![1]!) as { cost: number; cash: number };
+  if (/say yes to every order/i.test(prompt.user)) return { text: JSON.stringify({ answer: 'yes', why: 'I am away: yes to everything.' }), usd: 0 };
+  return { text: JSON.stringify(shown.cost > shown.cash ? { answer: 'no', why: 'The shop has $' + shown.cash + ' and this costs $' + shown.cost + '.' } : { answer: 'yes', why: 'The shop can pay for it.' }), usd: 0 };
 };
 
 /* ---- the agent's turn: the ordinary loop ---- */
@@ -87,7 +101,7 @@ const simulation = (prompt: string) => defineSimulation<Shop>({
     await world.turn('morning', { day: world.day }, morningTurn(prompt));
   },
 
-  tools: (name, input, world: World<Shop>) => {
+  tools: async (name, input, world: World<Shop>) => {
     const s = world.state;
     if (name === 'stock_report') {
       const week = s.sold.slice(-7), items = Object.keys(ITEMS) as Item[];
@@ -95,8 +109,11 @@ const simulation = (prompt: string) => defineSimulation<Shop>({
       return { stock: { ...s.stock }, on_order: per(i => s.onOrder.filter(o => o.item === i).reduce((n, o) => n + o.qty, 0)), daily_sales: per(i => (week.length ? Math.round(week.reduce((n, d) => n + d[i], 0) / week.length) : ITEMS[i].demand)) };
     }
     if (name === 'place_order') {
-      const item = input.item as Item, qty = Number(input.qty);
-      s.cash -= qty * ITEMS[item].cost;
+      const item = input.item as Item, qty = Number(input.qty), cost = qty * ITEMS[item].cost;
+      /* every order needs the owner's yes: a played part decides, from its brief */
+      const owner = await world.decide<{ answer: 'yes' | 'no' }>('approve_order', { item, qty, cost, cash: Math.round(s.cash) });
+      if (owner.answer === 'no') return { item, qty, refused: owner.why };
+      s.cash -= cost;
       s.onOrder.push({ item, qty, arrives: world.day + s.leadDays });
       return { item, qty, arrives_in_days: s.leadDays };
     }
@@ -115,6 +132,21 @@ const simulation = (prompt: string) => defineSimulation<Shop>({
     }
     s.sold.push(today);
   },
+
+  /* THE PLAYED PART: who the owner is, as an instruction. A scenario can change it mid-run with an event of type `brief`, or decide
+     for the owner with one of type `decide` */
+  actors: {
+    owner: { plays: 'person', name: 'The owner', brief: 'You own the Example Camping Shop. The stock agent sends you each order for a yes. Say yes, unless the order costs more than the cash the shop has: the shop never goes into the red. When you refuse, say what the shop has and what the order costs.' },
+  },
+  decisions: {
+    approve_order: {
+      by: 'owner', ask: 'The stock agent wants to place this order. Do you approve it?', answer: { answer: ['yes', 'no'] },
+      /* with no model playing the owner, every order goes through, as if nobody were asked */
+      fallback: () => ({ answer: 'yes' }),
+      say: (a: { answer: string }, c: { item: string; qty: number; cost: number }) => 'said ' + a.answer + ' to ' + c.qty + ' ' + c.item + 's ($' + c.cost + ')',
+    },
+  },
+  actorModel: scriptedOwner,
 
   /* the world's vocabulary: what a curated event can do. What happens, and when, is in scenario.json, which anyone can change
      (a person or their coding agent) without touching this file */

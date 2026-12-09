@@ -17,6 +17,8 @@ every metric gets a line across the days, and a second run of the same month sho
 - **A verdict for every day**, from your own checks, and the days a metric went the wrong way are marked.
 - **Time you can see**: a calendar of the run, a cell a day, with what the world, the people and the agent did in it.
 - **A world you curate as data**: what happens on which day is a JSON file, so you or your coding agent can write a month.
+- **Parts played by a model**: the person the agent works for, or the world around it, played from a brief you write. They
+  approve or refuse, answer its questions and decide how its actions land, and every decision is on the record.
 - **Run against run**: which days turned good, which turned bad, where each metric ends, and the first day the two runs part.
 - **Repeatable**: one seed drives every random choice, so the same run is the same run.
 - **You pay only for what changed**: a reply cache answers every request the agent has sent before. Change something that first
@@ -38,9 +40,19 @@ npm run example
 
 The example is a stock agent for a made-up camping shop whose "model" is a script, so it needs no API key and costs nothing. It
 runs thirty days with a prompt that reorders an item only when it has run out, then the same thirty days with "Keep 5 days of cover
-for every item", and writes `examples/shop-stock/runs/latest/report.html`. The new prompt turns away 24 customers where the old
-one turned away 221. It also runs the cash below zero, because it orders the same goods again every morning while a delivery
-is on its way: a flaw no single turn shows.
+for every item", and writes `examples/shop-stock/runs/latest/report.html`. The new prompt turns away 17 customers where the old
+one turned away 221. It also ends the month with less cash ($2,618 against $3,390), because it orders the same goods again every
+morning while a delivery is on its way: a flaw no single turn shows.
+
+It would be worse without the shop's owner, who is a **played part**: every order goes to the owner for a yes, and the owner,
+played from a one-paragraph brief, refuses 8 of the 27 because the shop cannot pay for them. Send the owner travelling and see
+what the agent does unsupervised:
+
+```sh
+node src/cli.ts run --config examples/shop-stock/fennec.sim.ts --scenario examples/shop-stock/owner-away.json --against examples/shop-stock/runs/latest
+```
+
+With the owner saying yes to everything, 24 customers are turned away, the cash ends at $1,259 and is below zero on five days.
 
 ## Use it with your agent
 
@@ -155,6 +167,73 @@ through as many months as you can describe. An event of a type the simulation ha
 Rules (`rules`, below) are for what follows from the state and cannot be dated in advance: "two days after a ticket goes
 unanswered, the customer writes again".
 
+## Played parts
+
+A rule can say "orders arrive three days later". It cannot say whether a careful founder would approve *this* draft, or how a
+market would take *this* page. For those, a simulation has **actors**: a person the agent works for, or the world around it,
+played by a model from a brief you write. The brief is the instruction: who this is, what they want, what they refuse, what the
+odds are.
+
+```ts
+actors: {
+  founder: { plays: 'person', name: 'The founder', brief: `You run a four-person company. You approve anything small and
+    reversible. You refuse anything that names a customer, and anything that does not sound like you: say which words.
+    You are busy: about 1 time in 5 you do not answer that day.` },
+  market: { plays: 'world', brief: `A page that answers a question plainly is picked up by about half the search assistants
+    within three days. A page that only adds adjectives changes nothing. A rival copies anything that works within a week.` },
+},
+
+// what an actor can be asked: the question, the shape of the answer, and the rule that decides when no model plays the part
+decisions: {
+  approve: {
+    by: 'founder', ask: 'The agent asks for your yes to this. Do you give it?', answer: { answer: ['yes', 'no', 'no reply'] },
+    show: draft => ({ title: draft.title, words: draft.words }),     // only what the person would see
+    fallback: () => ({ answer: 'yes' }),
+    say: (a, draft) => 'said ' + a.answer + ' to "' + draft.title + '"',
+  },
+  page_lands: {
+    by: 'market', ask: 'This page was published. How is it taken?', answer: { picked_up_by: 'number', in_days: 'number' },
+    fallback: () => ({ picked_up_by: 0, in_days: 3 }),
+    check: a => (a.picked_up_by < 0 || a.picked_up_by > 5 ? 'there are five assistants' : null),
+  },
+},
+
+actorModel: async ({ system, user }) => ({ text: await callASmallModel(system, user), usd: itsCost }),
+```
+
+Wherever a rule would be a guess, the simulation asks:
+
+```ts
+const reply = await world.decide('approve', draft);     // { answer: 'no', why: 'It names a customer.', by: 'model' }
+if (reply.answer === 'yes') publish(world, draft);
+```
+
+What keeps a played part worth believing:
+
+- **It decides only what it is asked**, in the shape you gave, and is shown only what `show` returns. A reply that cannot be
+  read, or breaks the decision's `check`, is asked once more with the reason; after that the decision's own rule decides.
+- **The odds are kept by dice, not by the model.** Every decision is handed a CHANCE drawn from the run's seed, and the actor is
+  told to use it wherever its brief gives odds. A model left to itself says yes too often.
+- **What you tell it, it does.** A scenario event of type `decide` forces a decision, and always wins over the model. One of
+  type `brief` adds to an actor's instructions from that moment:
+
+  ```json
+  [
+    { "day": 6, "type": "brief", "data": { "actor": "founder", "add": "You have lost patience with blog posts. Refuse every one." } },
+    { "day": 9, "type": "decide", "data": { "decision": "page_lands", "answer": { "picked_up_by": 0, "in_days": 3 }, "when": "pricing" } }
+  ]
+  ```
+
+- **Nothing is hidden.** Each decision is recorded with what the actor was shown, what it answered, why, and who decided (the
+  model, the scenario or the rule). The report shows every actor's brief and how its answers fell, so a part that says yes to
+  everything is plain to see.
+- **It costs what it costs, once.** The actors' calls go through the reply cache and count against `--max-usd`. A small, cheap
+  model plays a part well: the brief does the work.
+- **With no `actorModel`, every decision is made by its `fallback`**, so a simulation always runs, and runs free.
+
+Asking an actor never moves the world's own dice: decisions draw from dice of their own, so adding a question does not change
+what your world rolls next.
+
 ## How a day goes
 
 At each step of a day (one a day unless you set `stepsPerDay`): the scenario's events for that step happen, the rules that are due fire, the agent's beat runs, then the
@@ -182,6 +261,8 @@ itself. To see that, run with `--no-cache` and another `--seed`.
 
 - **The world is yours.** A simulation measures how the agent behaves in the world you wrote: whether it stalls, repeats itself,
   recovers from a strike, keeps its own rules over weeks. It does not measure whether the real world answers the way yours does.
+- **A played part is a model following your brief.** It is as true as the brief, and no truer. Read what it decided, and when a
+  decision matters, force it both ways with a scenario and compare the runs.
 - **A good day is what your checks say it is.** Thirty good days under weak checks is thirty unexamined days. Read some turns.
 - **One seed is one month.** Before believing a difference, run a few seeds.
 
@@ -195,6 +276,7 @@ itself. To see that, run with `--no-cache` and another `--seed`.
 | `renderRun(run, before?)`, `writeRun(run, dir, before?)`, `loadRun(path)` | The report as one HTML file, and a run read back. |
 | `folderCache(dir)`, `memoryCache()` | The reply cache. |
 | `ScenarioEvent`, `SimEvent` | A curated event, and an event as a run records it (its time, whose doing it was, its words). |
+| `Actor`, `Decision`, `world.decide(name, context)`, `ActorModel` | The played parts: who they are, what they can be asked, the asking, and the model that plays them. |
 | `pretendClock(start)`, `dice(seed)` | The clock and the seeded dice, if you want them outside a simulation. |
 
 ## Runs hold what your agent saw
@@ -208,7 +290,7 @@ See [SECURITY.md](SECURITY.md).
 ```sh
 npm test                    # the tests
 npm run typecheck
-node scripts/mutations.mjs  # puts fourteen real bugs into a copy of the code, one at a time, and expects the tests to catch each
+node scripts/mutations.mjs  # puts twenty-two real bugs into a copy of the code, one at a time, and expects the tests to catch each
 ```
 
 ## License

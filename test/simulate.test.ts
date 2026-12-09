@@ -42,7 +42,7 @@ test('a run: one record a day with its date, its turn, its reading and its verdi
   const run = await simulate(counter('s'));
   assert.deepEqual(run.days.map(d => [d.day, d.date, d.verdict, d.metrics.total]), [[1, '2026-01-01', 'good', 1], [2, '2026-01-02', 'good', 2], [3, '2026-01-03', 'good', 3], [4, '2026-01-04', 'good', 4], [5, '2026-01-05', 'good', 5], [6, '2026-01-06', 'good', 6]]);
   assert.deepEqual(run.days[0]!.turns.map(t => [t.id, t.kind, t.text, t.calls, t.tools, t.usd]), [['day01-01-daily', 'daily', 'added 1', 1, ['add'], 1]]);
-  assert.deepEqual(run.totals, { good: 6, bad: 0, turns: 6, calls: 6, cached: 0, usd: 6, maxUsd: null });
+  assert.deepEqual(run.totals, { good: 6, bad: 0, turns: 6, calls: 6, cached: 0, usd: 6, maxUsd: null, decided: { model: 0, scenario: 0, rule: 0 }, actorUsd: 0 });
   assert.equal(run.stopped, null);
   const again = await simulate(counter('s'));
   assert.deepEqual(again.days, run.days);
@@ -95,7 +95,7 @@ test('a scenario: each curated event fires on its day in the step its hour lies 
 test('a scenario naming a type the simulation cannot handle is refused before anything runs, with the types it can', async () => {
   let ran = 0;
   const sim = counter('s', { on: { gift: () => {} }, scenario: [{ day: 1, type: 'strike' }], setup: () => { ran++; return { total: 0, asked: [], closed: false }; } });
-  await assert.rejects(simulate(sim), /type "strike", and the simulation has no handler for it\. It handles: gift\./);
+  await assert.rejects(simulate(sim), /type "strike", and the simulation has no handler for it\. It handles: gift \(and decide and brief, which are built in\)\./);
   assert.equal(ran, 0);
   await assert.rejects(simulate(counter('s', { on: { gift: () => {} }, scenario: [{ day: 0, type: 'gift' }] })), /has no day/);
   await assert.rejects(simulate(counter('s', { on: { gift: () => {} }, scenario: [{ day: 1, hour: 30, type: 'gift' }] })), /hour is not between 0 and 23/);

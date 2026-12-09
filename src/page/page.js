@@ -92,6 +92,51 @@
   }
   if (money.childNodes.length) main.appendChild(money);
 
+  /* ---- who played what: each played part, the brief it was played from, and how it decided ---- */
+  var actorKeys = Object.keys(R.actors || {});
+  if (actorKeys.length) {
+    add(main, el('h2', 'sec', 'The played parts'));
+    var partsBox = el('section', 'parts');
+    actorKeys.forEach(function (key) {
+      var a = R.actors[key], all = [];
+      R.days.forEach(function (d) { (d.decisions || []).forEach(function (x) { if (x.actor === key) all.push(x); }); });
+      var by = { model: 0, scenario: 0, rule: 0 };
+      all.forEach(function (x) { by[x.by]++; });
+      var card = el('div', 'part');
+      add(card, add(el('div', 'nm'), who(a.plays === 'world' ? 'world' : 'person'), el('b', null, a.name), el('span', 'quiet', a.plays === 'world' ? 'the world' : 'a person')));
+      var how = [];
+      if (by.model) how.push(by.model + ' by a model playing the part');
+      if (by.scenario) how.push(by.scenario + ' by the scenario');
+      if (by.rule) how.push(by.rule + ' by the simulation\'s own rule');
+      add(card, el('div', 'say', all.length ? count(all.length, 'decision') + ': ' + how.join(', ') + '.' : 'It was never asked to decide.'));
+      /* how its answers fell: for each decision, the answers it gave and how often. A part that says yes to everything shows here */
+      var tallies = {};
+      all.forEach(function (x) {
+        var word = null;
+        for (var k in x.answer) { if (typeof x.answer[k] === 'string' && x.answer[k].length <= 24) { word = x.answer[k]; break; } if (typeof x.answer[k] === 'boolean') { word = x.answer[k] ? 'yes' : 'no'; break; } }
+        if (word === null) return;
+        tallies[x.decision] = tallies[x.decision] || {};
+        tallies[x.decision][word] = (tallies[x.decision][word] || 0) + 1;
+      });
+      Object.keys(tallies).forEach(function (dn) {
+        var t = tallies[dn];
+        add(card, add(el('div', 'tallyline'), el('span', 'mono quiet', dn), document.createTextNode(' ' + Object.keys(t).map(function (w) { return w + ' ' + t[w]; }).join(' · '))));
+      });
+      var brief = el('div', 'brief'), open = false, btn = el('button', 'pick', 'Show its brief');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.onclick = function () {
+        open = !open;
+        brief.textContent = '';
+        if (open) { add(brief, el('pre', null, a.brief)); (a.added || []).forEach(function (x) { add(brief, el('div', 'quiet', 'Added on day ' + x.day + ':'), el('pre', null, x.text)); }); }
+        btn.textContent = open ? 'Hide its brief' : 'Show its brief';
+        btn.setAttribute('aria-expanded', String(open));
+      };
+      add(card, btn, brief);
+      partsBox.appendChild(card);
+    });
+    main.appendChild(partsBox);
+  }
+
   /* ---- the strip: one mark a day ---- */
   var rows = {};
   function openDay(day) { var r = rows[day]; if (!r) return; if (r.getAttribute('aria-expanded') !== 'true') r.click(); r.scrollIntoView({ block: 'start', behavior: 'auto' }); r.focus(); }
@@ -228,7 +273,7 @@
     if (d.events.length) {
       add(box, el('h2', null, 'What happened'));
       var ul = el('ul', 'events');
-      d.events.forEach(function (e) { ul.appendChild(add(el('li'), el('span', 'tm mono', clock(e.at)), who(e.kind), el('span', null, e.text))); });
+      d.events.forEach(function (e) { ul.appendChild(add(el('li'), el('span', 'tm mono', clock(e.at)), who(e.kind), add(el('span'), document.createTextNode(e.text), e.by && e.by !== 'model' ? document.createTextNode(' ') : null, e.by && e.by !== 'model' ? el('span', 'chip', e.by === 'scenario' ? 'the scenario decided' : 'decided by rule') : null))); });
       box.appendChild(ul);
     }
     add(box, el('h2', null, d.turns.length ? (d.turns.length === 1 ? 'The agent\'s turn' : 'The agent\'s ' + d.turns.length + ' turns') : 'The agent took no turn'));

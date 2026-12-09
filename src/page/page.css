@@ -217,3 +217,15 @@ ul.events li svg.mk.who { align-self: center; }
   .cal .lanes { gap: 3px 5px; }
   svg.mk.who { width: 8px; height: 8px; }
 }
+
+/* ---- the played parts ---- */
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.part { border: 1px solid var(--line); border-radius: 14px; background: var(--s1); padding: 16px 20px; min-width: 0; }
+.part .nm { display: flex; align-items: center; gap: 8px; }
+.part .nm b { font-weight: 500; }
+.part .nm .quiet { font-size: 13px; }
+.part .say { margin-top: 8px; font-size: 13.5px; color: var(--g1); }
+.part .tallyline { margin-top: 6px; font-size: 13.5px; }
+.part .pick { margin-top: 12px; }
+.part .brief pre { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--ground); font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.part .brief .quiet { margin-top: 10px; font-size: 12.5px; }

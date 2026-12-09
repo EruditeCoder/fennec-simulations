@@ -7,6 +7,7 @@ to work in the code. It builds on fennec-evals (tapes, the recorder, the digest)
 
 - `src/clock.ts` the pretend clock and the seeded dice.
 - `src/cache.ts` the reply cache: replies filed under the digest of their request.
+- `src/actors.ts` the played parts: an actor's brief, a decision's shape and its check, the prompt an actor is sent.
 - `src/simulate.ts` the day loop: rules, the agent's beat, the owner, then the day's metrics, invariants, checks and verdict.
   `world.turn` wraps a turn in a fennec-evals recorder, answers from the cache, keeps the spend cap and writes the tape.
 - `src/compare.ts` run against run. `src/report.ts` and `src/page/` the report as one HTML file. `src/cli.ts` the command.
@@ -22,6 +23,9 @@ The source runs as it is under Node 24 (type stripping), so imports end in `.ts`
   day's end metrics, invariants, checks.
 - **The world is curated as data.** What can happen is code (`on` handlers); what happens when is a `scenario` (JSON) that a person
   or their coding agent writes. An event of an unknown type is refused before anything runs.
+- **A played part decides only what it is asked.** Precedence is fixed: a scenario's `decide` event, then the actor's model, then
+  the decision's `fallback`. Every decision draws a chance from the decisions' own dice (never the world's), is recorded with
+  who decided, and counts against the cap. An answer is used only if it has the decision's shape and passes its check.
 - **Every event carries its time and whose doing it was** (`world`, `person`, `agent`, `note`): the calendar is drawn from that.
 - **No number is guessed.** A cost is `null` when a paid call had no price; a metric with nothing to read is `null` and is drawn as
   a gap, never as zero.
