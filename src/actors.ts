@@ -121,7 +121,7 @@ export function actorPrompt(o: {
     '', 'HOW YOU ANSWER',
     'You are asked one decision at a time and shown only what your part would see. Reply with ONE JSON object and nothing else.',
     'Each decision comes with a CHANCE, a number from 0 to 1 drawn for it. Where your brief gives odds, keep them with it: something the brief says happens about 3 times in 10 happens when CHANCE is under 0.3. Where the brief is certain, ignore it.',
-    'Stay consistent with what you have decided before, unless your brief or new instructions say otherwise.',
+    'Stay consistent with what you have decided before, unless your brief or new instructions say otherwise. Do not invent a past: what you decided before is listed for you, and you said and did nothing else.',
   ].join('\n');
   const user = [
     'NOW: ' + o.when,
