@@ -134,6 +134,12 @@ test('the spend cap: the run stops before the call that would cross it, says so,
   await assert.rejects(simulate(counter('s', { prices: undefined }), { maxUsd: 1 }), /needs prices/);
 });
 
+test('world.stop ends the run after the step it is called in, with its reason, and keeps the day', async () => {
+  const run = await simulate(counter('s', { tick: async w => { w.state.total += 1; if (w.day === 3) { w.stop('the provider is out of quota'); w.stop('a second reason is not kept'); } } }));
+  assert.deepEqual(run.stopped, { day: 3, why: 'the provider is out of quota' });
+  assert.deepEqual(run.days.map(d => [d.day, d.verdict, d.metrics.total]), [[1, 'bad', 1], [2, 'bad', 2], [3, 'unfinished', 3]]);
+});
+
 test('stopAfterBad ends a run that is going nowhere', async () => {
   const run = await simulate(counter('s', { model: says((_s, day) => (day >= 2 ? 0 : 1)) }), { stopAfterBad: 2 });
   assert.deepEqual(run.days.map(d => d.verdict), ['good', 'bad', 'bad']);

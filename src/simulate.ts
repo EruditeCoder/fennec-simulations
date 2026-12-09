@@ -46,6 +46,11 @@ export interface World<S> {
    * given) and `by` (who decided: the actor's model, the scenario, or the decision's own rule). It is recorded in the day.
    */
   decide<A = Record<string, any>>(decision: string, context: unknown): Promise<A & { why: string; by: DecidedBy }>;
+  /**
+   * Ends the run after this step, with the reason on the record (the model's provider is out of quota, the agent did something that
+   * makes going on pointless). The day it happens in is kept, marked unfinished.
+   */
+  stop(why: string): void;
 }
 
 export type EventKind = 'world' | 'person' | 'agent' | 'note';
@@ -262,6 +267,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   const forced: Array<{ decision: string; answer: Record<string, unknown>; times: number; when?: string }> = [];
   const decided: Record<DecidedBy, number> = { model: 0, scenario: 0, rule: 0 };
   const chances = dice((seed ^ 0x5bd1e995) >>> 0);
+  let asked_to_stop: string | null = null;
   let actorSpent = 0, actorUnpriced = 0;
   const whenNow = (): string => 'day ' + world.day + ' of ' + asked + ', ' + new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: sim.zone ?? 'UTC' }).format(clock.date()) + (sim.zone ? '' : ' UTC');
   let today: DayRecord = null as unknown as DayRecord;
@@ -269,6 +275,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   const world: World<S> = {
     clock, day: 0, date: '', rand, state,
     note(text, who = 'note') { today.events.push({ at: clock.iso(), kind: who, text: String(text) }); },
+    stop(why) { if (!asked_to_stop) asked_to_stop = String(why); },
     async decide(name, context) {
       const dec = sim.decisions?.[name];
       if (!dec) throw new Error('The simulation has no decision named "' + name + '". It has: ' + (Object.keys(sim.decisions ?? {}).join(', ') || 'none') + '.');
@@ -409,6 +416,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
         if (e instanceof Halt) stopped = { day: d, why: e.message };
         else world.note('The agent\'s beat failed: ' + words(e), 'agent');
       }
+      if (asked_to_stop && !stopped) stopped = { day: d, why: asked_to_stop };
       clock.advance(DAY_MS / steps);
     }
     today.usd = unpriced > unpricedBefore || actorUnpriced > actorUnpricedBefore ? null : spent - paidBefore;

@@ -27,6 +27,7 @@ const MUTATIONS = [
   { name: 'an actor forgets what it decided before', file: 'src/simulate.ts', from: 'so_far: part.soFar, again', to: 'so_far: [], again' },
   { name: 'instructions a scenario adds never reach the actor', file: 'src/simulate.ts', from: "added: part.added.map(a => 'day ' + a.day + ': ' + a.text), so_far", to: 'added: [], so_far' },
   { name: 'what the actors cost is not counted against the cap', file: 'src/simulate.ts', from: 'else { spent += usd; actorSpent += usd; if (rec.usd !== null) rec.usd += usd; }', to: 'else { actorSpent += usd; if (rec.usd !== null) rec.usd += usd; }' },
+  { name: 'a request to stop the run is ignored', file: 'src/simulate.ts', from: 'if (asked_to_stop && !stopped) stopped = { day: d, why: asked_to_stop };', to: '' },
   { name: 'a turn is stamped with the real clock, not the pretend one', file: 'src/simulate.ts', from: 'usageOf: sim.usageOf, now: clock.now, meta:', to: 'usageOf: sim.usageOf, meta:' },
   { name: 'a turn that throws ends the whole run', file: 'src/simulate.ts', from: "else world.note('The agent\\'s beat failed: ' + words(e), 'agent');", to: 'else throw e;' },
   { name: 'a day that turned bad is not counted', file: 'src/compare.ts', from: "b.verdict === 'good' && a.verdict === 'bad' ? 'broke'", to: "b.verdict === 'good' && a.verdict === 'bad' ? 'same'" },

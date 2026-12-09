@@ -243,7 +243,9 @@ At each step of a day (one a day unless you set `stepsPerDay`): the scenario's e
 A rule fires on a day (`day: 8`), on every day a test names (`day: d => d % 7 === 1`), or once, some days after a condition first
 holds (`when`, `afterDays`). A condition is looked at when a step begins.
 
-A turn that throws does not end the run: it is a fact of its day, written in the day's record, and the next day comes.
+A turn that throws does not end the run: it is a fact of its day, written in the day's record, and the next day comes. To end a
+run on purpose (the model's provider is out of quota, say), call `world.stop(why)`: the run ends after that step with the reason
+on its record.
 
 ## The reply cache
 
@@ -290,7 +292,7 @@ See [SECURITY.md](SECURITY.md).
 ```sh
 npm test                    # the tests
 npm run typecheck
-node scripts/mutations.mjs  # puts twenty-two real bugs into a copy of the code, one at a time, and expects the tests to catch each
+node scripts/mutations.mjs  # puts twenty-three real bugs into a copy of the code, one at a time, and expects the tests to catch each
 ```
 
 ## License
