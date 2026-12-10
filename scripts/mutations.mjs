@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const MUTATIONS = [
-  { name: 'a reply in the cache is paid for again', file: 'src/simulate.ts', from: 'if (hit !== undefined) { cached++; hits.add(me); return hit; }', to: '' },
+  { name: 'a reply in the cache is paid for again', file: 'src/simulate.ts', from: 'if (hit !== undefined) { cached++; turnHits++; mine.hits++; return hit; }', to: '' },
   { name: 'the spend cap is not kept', file: 'src/simulate.ts', from: 'if (cap !== null && (spent >= cap || spent + (paid ? spent / paid : 0) > cap))', to: 'if (false)' },
   { name: 'the dice ignore their seed', file: 'src/clock.ts', from: 'let a = seed >>> 0;', to: 'let a = (Math.random() * 2 ** 32) >>> 0; void seed;' },
   { name: 'a failed check does not make a bad day', file: 'src/simulate.ts', from: "today.broken.length || today.checks.some(c => !c.pass) ? 'bad'", to: "today.broken.length ? 'bad'" },
@@ -46,6 +46,16 @@ const MUTATIONS = [
   { name: 'the days the command asks for lose to the scenario\'s', file: 'src/simulate.ts', from: 'o.days ?? sc.days ?? sim.days', to: 'sc.days ?? o.days ?? sim.days' },
   { name: 'a run forgets how many days it really ran', file: 'src/simulate.ts', from: '{ ...sc, days: asked, seed,', to: '{ ...sc, seed,' },
   { name: 'two runs of different scenarios are compared as one change', file: 'src/compare.ts', from: 'scenario: before.scenario && after.scenario ? scenarioDiff(before.scenario, after.scenario) : null', to: 'scenario: []' },
+  { name: 'a tool on trial is never offered to the model', file: 'src/trial.ts', from: ', ...names.map(n => ({ name: n, description: trial.tools[n]!.description, input_schema: trial.tools[n]!.input_schema }))] };', to: '] };' },
+  { name: 'the note on the tools on trial never reaches the model', file: 'src/trial.ts', from: 'const brief = trial.brief?.trim();', to: "const brief = '';" },
+  { name: 'what happened on trial is gone from the agent\'s next request', file: 'src/trial.ts', from: 'convs.set(key, [...(convs.get(key) ?? []), { after: agentRequest.messages.length, messages: exchange }]);', to: '' },
+  { name: 'what happened on trial is put back after the step that followed it', file: 'src/trial.ts', from: 'request.messages.forEach((m, i) => { for (const x of kept.filter(k => k.after === i)) messages.push(...x.messages); messages.push(m); });', to: 'request.messages.forEach(m => { messages.push(m); }); for (const x of kept.filter(k => k.after < request.messages.length)) messages.push(...x.messages);' },
+  { name: 'a call a tool on trial refused reads as one that worked', file: 'src/trial.ts', from: "content: text, ...(error !== undefined ? { is_error: true } : {}) });", to: 'content: text });' },
+  { name: 'a call the agent never ran is left in the conversation without a result', file: 'src/trial.ts', from: ".filter(b => b.type !== 'tool_use' || mine.some(c => c.id === b.id));", to: '.filter(() => true);' },
+  { name: 'a tool on trial may take the name of one the agent has', file: 'src/trial.ts', from: 'if (clash) throw', to: 'if (false) throw' },
+  { name: 'a model that never comes back from the tools on trial is given twice as long', file: 'src/simulate.ts', from: 'for (let hop = 0; hop <= TRIAL_HOPS; hop++) {', to: 'for (let hop = 0; hop <= TRIAL_HOPS * 2; hop++) {' },
+  { name: 'a call that took several requests is priced as its last one', file: 'src/simulate.ts', from: 'if (x && (x.sent > 1 || x.hits)) c.usd = x.sent === x.hits ? 0 : x.usd;', to: 'if (x && x.sent === x.hits) c.usd = 0;' },
+  { name: 'a call to a tool on trial leaves no record in its day', file: 'src/simulate.ts', from: '(today.trials ??= []).push({ at: clock.iso(), turn: turnId, ...c });', to: '' },
 ];
 
 let holes = 0;

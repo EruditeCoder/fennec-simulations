@@ -144,6 +144,24 @@
     main.appendChild(partsBox);
   }
 
+  /* ---- the tools on trial: tools the agent does not have yet, each with how often the model reached for it ---- */
+  if (R.trial) {
+    add(main, el('h2', 'sec', 'Tools on trial'));
+    var tried = [];
+    R.days.forEach(function (d) { (d.trials || []).forEach(function (x) { tried.push(x); }); });
+    add(main, el('p', 'money', 'The agent does not have these tools yet. Its model was offered them, and the simulation answered each call.'));
+    var toolsBox = el('section', 'parts');
+    Object.keys(R.trial.tools).forEach(function (name) {
+      var mine = tried.filter(function (x) { return x.tool === name; }), refused = mine.filter(function (x) { return x.error; }).length;
+      var card = el('div', 'part');
+      add(card, add(el('div', 'nm'), el('b', 'mono', name)));
+      add(card, el('div', 'say', R.trial.tools[name].description));
+      add(card, el('div', 'tallyline', mine.length ? 'Called ' + count(mine.length, 'time') + (refused ? ', ' + refused + ' refused' : '') + '.' : 'Never called.'));
+      toolsBox.appendChild(card);
+    });
+    main.appendChild(toolsBox);
+  }
+
   /* ---- the strip: one mark a day ---- */
   var rows = {};
   function openDay(day) { var r = rows[day]; if (!r) return; if (r.getAttribute('aria-expanded') !== 'true') r.click(); r.scrollIntoView({ block: 'start', behavior: 'auto' }); r.focus(); }

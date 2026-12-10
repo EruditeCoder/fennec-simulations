@@ -23,6 +23,7 @@ import { actorPrompt, cut, readObject, shapeProblem, type Actor, type ActorModel
 import type { ReplyCache } from './cache.ts';
 import { DAY_MS, dice, pretendClock, type Clock } from './clock.ts';
 import { emptyScenario, scenarioDigest, type Scenario } from './scenario.ts';
+import { TRIAL_HOPS, trialDesk, type Trial, type TrialCall } from './trial.ts';
 
 export interface World<S> {
   clock: Clock;
@@ -128,6 +129,9 @@ export interface Simulation<S = any> {
   decisions?: Record<string, Decision<World<S>, any, any>>;
   /** the model that plays the actors. Without it every decision is made by its own fallback rule, and the run costs nothing more */
   actorModel?: ActorModel;
+  /** tools the agent does not have yet, tried on it before they are built (trial.ts): listed in its model's requests, run by the
+   *  simulation when the model calls them, and recorded */
+  trial?: Trial<World<S>>;
   /** the time zone the report shows times in (an IANA name); UTC when not given */
   zone?: string;
   metrics?: Record<string, Metric<S>>;
@@ -154,7 +158,8 @@ export interface TurnRecord {
   /** what the turn returned, as text; cut at TEXT_MAX with the cut said (the tape holds all of it) */
   text: string;
   error?: string;
-  /** model calls made, and how many of them the reply cache answered */
+  /** requests sent to the model, and how many of them the reply cache answered. With tools on trial one call by the agent can be
+   *  several requests: the ones the simulation answered itself lie in between */
   calls: number;
   cached: number;
   tools: string[];
@@ -171,6 +176,8 @@ export interface DayRecord {
   turns: TurnRecord[];
   /** what the actors decided, in order */
   decisions: DecisionRecord[];
+  /** the calls the agent's model made to tools on trial, in order; absent when the simulation has none */
+  trials?: TrialCall[];
   metrics: Record<string, number | null>;
   checks: Array<{ name: string; pass: boolean; note?: string }>;
   /** invariants that did not hold at the day's end */
@@ -199,6 +206,8 @@ export interface Run {
   /** the scenario the run ran, whole: everything it was built on folded in, with the days, seed and start the run really had. `digest`
    *  marks what it makes happen: two runs with the same digest ran the same situation */
   scenario: Scenario & { digest: string };
+  /** the tools on trial in this run, as the model was told of them; absent when there were none */
+  trial?: { brief: string | null; tools: Record<string, { description: string }> };
   /** the played parts as the run had them: each one's brief as the run began with it, and what a scenario added to it and when */
   actors: Record<string, { plays: 'person' | 'world'; name: string; brief: string; added: Array<{ day: number; text: string }> }>;
   totals: {
@@ -287,6 +296,9 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   const whenNow = (): string => 'day ' + world.day + ' of ' + asked + ', ' + new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: sim.zone ?? 'UTC' }).format(clock.date()) + (sim.zone ? '' : ' UTC');
   let today: DayRecord = null as unknown as DayRecord;
 
+  const desk = sim.trial && Object.keys(sim.trial.tools).length ? trialDesk<World<S>>(sim.trial) : null;
+  let trialCalls = 0;
+
   const world: World<S> = {
     clock, day: 0, date: '', rand, state,
     note(text, who = 'note') { today.events.push({ at: clock.iso(), kind: who, text: String(text) }); },
@@ -333,22 +345,44 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
       return { ...rec.answer, why: rec.why, by: rec.by } as never;
     },
     async turn(kind, input, fn) {
-      const hits = new Set<ModelCall>();
-      let turnPaid = 0, turnUnpriced = 0;
+      const turnId = 'day' + two(world.day) + '-' + two(today.turns.length + 1) + '-' + kind.replace(/[^A-Za-z0-9_-]+/g, '_');
+      /* what each of the agent's calls came to: the requests sent for it, how many the cache answered, and what was paid */
+      const sends = new Map<ModelCall, { sent: number; hits: number; usd: number | null }>();
+      let turnPaid = 0, turnUnpriced = 0, turnSent = 0, turnHits = 0;
+      /* one request to the model: from the reply cache when it has the answer, else paid for under the cap */
+      const send = async (request: unknown, label: string | undefined, me: ModelCall): Promise<unknown> => {
+        const mine = sends.get(me) ?? { sent: 0, hits: 0, usd: 0 };
+        sends.set(me, mine);
+        calls++; turnSent++; mine.sent++;
+        const hit = o.cache?.get(request);
+        if (hit !== undefined) { cached++; turnHits++; mine.hits++; return hit; }
+        if (!sim.model) throw new Error('This simulation has no model, and the reply cache has no answer for this request.');
+        if (cap !== null && (spent >= cap || spent + (paid ? spent / paid : 0) > cap)) throw new Halt('the spend cap of $' + cap.toFixed(2) + ' ($' + spent.toFixed(2) + ' spent)');
+        const reply = await sim.model(request as never, label);
+        const usd = costOf(readModel(request, reply), sim.usageOf ? sim.usageOf(reply, request) : readUsage(reply), sim.prices);
+        paid++;
+        if (usd === null) { unpriced++; turnUnpriced++; mine.usd = null; } else { spent += usd; turnPaid += usd; if (mine.usd !== null) mine.usd += usd; }
+        o.cache?.put(request, reply);
+        return reply;
+      };
       const model: ModelPort = async (request, label) => {
         /* the recorder lists a call before it asks this port, and nothing awaits in between: the last one listed is this call */
         const me = rec.calls[rec.calls.length - 1]!;
-        calls++;
-        const hit = o.cache?.get(me.request);
-        if (hit !== undefined) { cached++; hits.add(me); return hit; }
-        if (!sim.model) throw new Error('This simulation has no model, and the reply cache has no answer for this request.');
-        if (cap !== null && (spent >= cap || spent + (paid ? spent / paid : 0) > cap)) throw new Halt('the spend cap of $' + cap.toFixed(2) + ' ($' + spent.toFixed(2) + ' spent)');
-        const reply = await sim.model(request, label);
-        const usd = costOf(readModel(request, reply), sim.usageOf ? sim.usageOf(reply, request) : readUsage(reply), sim.prices);
-        paid++;
-        if (usd === null) { unpriced++; turnUnpriced++; } else { spent += usd; turnPaid += usd; }
-        o.cache?.put(me.request, reply);
-        return reply;
+        if (!desk) return send(me.request, label, me) as never;
+        /* tools on trial: the model is offered them, and each step in which it calls one is answered here, until a reply comes that
+           holds only what the agent itself can act on */
+        let out = desk.offer(request);
+        for (let hop = 0; hop <= TRIAL_HOPS; hop++) {
+          const reply = await send(out, label, me);
+          const next = await desk.answer(request, out, reply, world, (c, said) => {
+            trialCalls++;
+            (today.trials ??= []).push({ at: clock.iso(), turn: turnId, ...c });
+            today.events.push({ at: clock.iso(), kind: 'agent', text: 'On trial: ' + said });
+          });
+          if (!next) return reply as never;
+          out = next;
+        }
+        throw new Error('The model called tools on trial ' + TRIAL_HOPS + ' steps in a row without coming back to the agent.');
       };
       const tool = async (name: string, toolInput: unknown): Promise<unknown> => {
         if (!sim.tools) throw new Error('This simulation has no tools, and the agent asked for ' + name + '.');
@@ -356,20 +390,20 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
       };
       const n = ++turns;
       const rec = recorder({ model, tool }, {
-        agent: sim.name, kind, id: 'day' + two(world.day) + '-' + two(today.turns.length + 1) + '-' + kind.replace(/[^A-Za-z0-9_-]+/g, '_'),
+        agent: sim.name, kind, id: turnId,
         prices: sim.prices, usageOf: sim.usageOf, now: clock.now, meta: { day: world.day, date: world.date, turn: n },
       });
       let out: unknown, threw: unknown;
       try { out = await fn(rec.ports); } catch (e) { threw = e; }
       const halted = threw instanceof Halt;
       const tape = rec.finish(input, threw === undefined ? out : null, threw === undefined || halted ? undefined : threw);
-      /* a reply from the cache was not paid for */
-      for (const c of tape.calls) if (hits.has(c)) c.usd = 0;
+      /* a reply from the cache was not paid for; a call that took several requests cost what they cost together */
+      for (const c of tape.calls) { const x = sends.get(c); if (x && (x.sent > 1 || x.hits)) c.usd = x.sent === x.hits ? 0 : x.usd; }
       tape.usd = tape.calls.every(c => c.usd !== null || c.error !== undefined) ? tape.calls.reduce((s, c) => s + (c.usd ?? 0), 0) : null;
       const full = textOf(tape.output);
       const t: TurnRecord = {
         id: tape.id, kind, at: tape.at, text: full.length > TEXT_MAX ? full.slice(0, TEXT_MAX) + '\n(cut here: ' + (full.length - TEXT_MAX) + ' more characters, all on the tape)' : full,
-        calls: tape.calls.length, cached: hits.size, tools: tape.tools.map(c => c.name), usd: turnUnpriced ? null : turnPaid,
+        calls: desk ? turnSent : tape.calls.length, cached: turnHits, tools: tape.tools.map(c => c.name), usd: turnUnpriced ? null : turnPaid,
         ...(halted ? { error: 'Stopped before it finished: ' + words(threw) + '.' } : tape.error ? { error: tape.error } : {}),
       };
       if (o.out && !halted) {
@@ -461,6 +495,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
     metrics: Object.fromEntries(Object.entries(sim.metrics ?? {}).map(([k, m]) => [k, { better: m.better, ...(m.unit ? { unit: m.unit } : {}) }])),
     checks: (sim.checks ?? []).map(c => c.name),
     scenario: (s => ({ ...s, digest: scenarioDigest(s) }))({ ...sc, days: asked, seed, start: new Date(sim.start).toISOString(), ...(variantName ? { variant: variantName } : {}) } as Scenario),
+    ...(desk ? { trial: { brief: sim.trial!.brief?.trim() || null, tools: Object.fromEntries(desk.names.map(n => [n, { description: sim.trial!.tools[n]!.description }])) } } : {}),
     actors: Object.fromEntries([...parts].map(([k, p]) => [k, { plays: p.actor.plays, name: p.actor.name ?? k, brief: p.began, added: p.added }])),
     totals: {
       good: days.filter(x => x.verdict === 'good').length, bad: days.filter(x => x.verdict === 'bad').length, turns, calls, cached,

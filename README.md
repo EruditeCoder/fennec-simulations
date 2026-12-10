@@ -288,6 +288,47 @@ What keeps a played part worth believing:
 Asking an actor never moves the world's own dice: decisions draw from dice of their own, so adding a question does not change
 what your world rolls next.
 
+## Try a tool before you build it
+
+Before a team builds a tool for its agent, the open question is what the agent will do with it: reach for it at the right time,
+with sensible inputs, and stop where the design says stop. A **tool on trial** answers that with a run, before the tool exists.
+
+```ts
+trial: {
+  // what the agent is told about the tools on trial
+  brief: 'You may now run paid ads. A campaign is created paused, needs an end date, and all campaigns together stay under $20 a day.',
+  tools: {
+    create_campaign: {
+      description: 'Create a paid campaign on one platform. It is created paused.',
+      input_schema: { type: 'object', properties: { platform: { type: 'string' }, daily_budget: { type: 'number' }, ends: { type: 'string' } }, required: ['platform', 'daily_budget', 'ends'] },
+      // the design's hard rules are code; throw to refuse, and the model is told why
+      run: (input, world) => {
+        if (world.state.adSpend + input.daily_budget > 20) throw new Error('That would pass the cap of $20 a day.');
+        return world.state.ads.create(input);
+      },
+      say: input => 'created a campaign on ' + input.platform + ' at $' + input.daily_budget + ' a day',
+    },
+    campaign_results: {
+      description: 'Read what a campaign has spent and brought in so far.',
+      input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+      // what the world would answer is a played part's to say
+      run: async (input, world) => world.decide('ad_results', world.state.ads.get(input.id)),
+    },
+  },
+},
+```
+
+Your agent's code does not change and never learns of these tools. The simulation lists them in every request the agent sends
+its model, with your brief; when the model calls one, the simulation runs it, hands the result back and lets the model go on, so
+the reply the agent gets holds only calls to tools it really has. The exchange stays in the conversation: the agent's later
+requests are sent with it in place. Every call is in its day's record (`day.trials`) and in the report, which lists each tool with
+how often the model reached for it and how often it was refused.
+
+Two things to hold on to. A step that calls a tool on trial runs on its own: a call to one of the agent's own tools in the same
+step is not run, and the model is told to make it again. And the world's answers are your assumptions: a tool that does well on
+trial has shown that the agent would use it well in the world you described, no more. Requests are read in the Anthropic Messages
+shape (`system`, `tools`, `messages`).
+
 ## How a day goes
 
 At each step of a day (one a day unless you set `stepsPerDay`): the scenario's events for that step happen, the rules that are due fire, the agent's beat runs, then the
@@ -334,6 +375,7 @@ itself. To see that, run with `--no-cache` and another `--seed`.
 | `ScenarioEvent`, `SimEvent` | A curated event, and an event as a run records it (its time, whose doing it was, its words). |
 | `loadScenario(name, dir)`, `listScenarios(dir)`, `saveScenario(dir, name, file)`, `buildOn(base, file)` | Saved scenarios: read one with what it builds on folded in, list a folder, keep one, build one on another. |
 | `scenarioDiff(a, b)`, `scenarioDigest(s)` | How two scenarios differ, in sentences, and the mark of what one makes happen. |
+| `Trial`, `TrialTool`, `TrialCall` | Tools on trial: tools the agent does not have yet, what each does in the simulated world, and a call as a run records it. |
 | `Actor`, `Decision`, `world.decide(name, context)`, `ActorModel` | The played parts: who they are, what they can be asked, the asking, and the model that plays them. |
 | `pretendClock(start)`, `dice(seed)` | The clock and the seeded dice, if you want them outside a simulation. |
 
@@ -348,7 +390,7 @@ See [SECURITY.md](SECURITY.md).
 ```sh
 npm test                    # the tests
 npm run typecheck
-node scripts/mutations.mjs  # puts thirty-six real bugs into a copy of the code, one at a time, and expects the tests to catch each
+node scripts/mutations.mjs  # puts forty-six real bugs into a copy of the code, one at a time, and expects the tests to catch each
 ```
 
 ## License

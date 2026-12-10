@@ -10,6 +10,8 @@ to work in the code. It builds on fennec-evals (tapes, the recorder, the digest)
 - `src/scenario.ts` saved scenarios: a file's shape, one built on another (`extends`, `drop`, an event replaced by its id), the
   folder they live in, the mark of what one makes happen, and how two differ in sentences.
 - `src/actors.ts` the played parts: an actor's brief, a decision's shape and its check, the prompt an actor is sent.
+- `src/trial.ts` tools on trial: tools the agent does not have yet, offered to its model, run by the simulation when called,
+  and put back into the conversation before each later request (the agent never saw them, so its own requests do not hold them).
 - `src/simulate.ts` the day loop: rules, the agent's beat, the owner, then the day's metrics, invariants, checks and verdict.
   `world.turn` wraps a turn in a fennec-evals recorder, answers from the cache, keeps the spend cap and writes the tape.
 - `src/compare.ts` run against run. `src/report.ts` and `src/page/` the report as one HTML file. `src/cli.ts` the command.
@@ -28,6 +30,10 @@ The source runs as it is under Node 24 (type stripping), so imports end in `.ts`
 - **A run keeps the scenario it ran, whole** (`Run.scenario`): everything it was built on folded in, with the days, seed and start
   the run really had. Running it again needs nothing but the run. Its digest leaves out the name, so a renamed copy is the same
   scenario. A file with a key a scenario does not have is refused, never read past.
+- **A tool on trial never reaches the agent.** The agent's request on its tape is the one it sent; the reply it gets holds only
+  calls to its own tools. A call the model makes to an agent tool in the same step as a tool on trial is dropped from that step
+  and the model is told to make it again, so no call is ever left without a result. The reply cache is keyed by the request really
+  sent, and a tool on trial runs again on a cached run: its effect on the world is part of the run, not of the model's reply.
 - **A played part decides only what it is asked.** Precedence is fixed: a scenario's `decide` event, then the actor's model, then
   the decision's `fallback`. Every decision draws a chance from the decisions' own dice (never the world's), is recorded with
   who decided, and counts against the cap. An answer is used only if it has the decision's shape and passes its check.
