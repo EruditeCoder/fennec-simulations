@@ -57,11 +57,18 @@
   add(main, el('h1', null, R.name + ': ' + count(n, 'simulated day') + (R.variant ? ' as ' + R.variant : '')));
   var meta = [];
   if (n) meta.push(longDate(R.days[0].date) + ' to ' + longDate(R.days[n - 1].date));
+  if (R.scenario && R.scenario.name) meta.push('scenario ' + R.scenario.name);
   meta.push('seed ' + R.seed);
   if (R.totals.maxUsd !== null) meta.push('spend cap ' + usd(R.totals.maxUsd));
   if (B) meta.push('set against ' + (B.variant ? B.variant : 'an earlier run') + ' of ' + count(B.days.length, 'day'));
   add(main, el('p', 'meta', meta.join(' · ')));
   if (R.note) add(main, el('p', 'meta', R.note));
+  /* two runs of different scenarios are not a before and an after of one change: said before any figure is compared */
+  if (C && C.scenario && C.scenario.length) {
+    var differ = add(el('div', 'band'), el('div', null, 'The two runs did not run the same scenario, so what differs below is not all the agent\'s doing.'));
+    C.scenario.forEach(function (line) { add(differ, el('div', 'differs', line)); });
+    add(main, differ);
+  }
   if (R.stopped) add(main, add(el('div', 'band'), el('div', null, 'Stopped on day ' + R.stopped.day + ': ' + R.stopped.why + '. ' + count(R.asked, 'day') + ' were asked for.')));
 
   var tally = el('section', 'tally');

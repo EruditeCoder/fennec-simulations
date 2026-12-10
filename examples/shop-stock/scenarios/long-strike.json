@@ -1,0 +1,8 @@
+{
+  "about": "The strike lasts until day 24, and the shop starts the month short of cash.",
+  "extends": "strike",
+  "given": {"cash": 600},
+  "events": [
+    {"id": "strike-ends", "day": 24, "type": "lead_time", "name": "The strike ends at last: deliveries take 3 days again.", "data": {"days": 3}}
+  ]
+}

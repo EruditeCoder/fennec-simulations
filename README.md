@@ -49,10 +49,11 @@ played from a one-paragraph brief, refuses 8 of the 27 because the shop cannot p
 what the agent does unsupervised:
 
 ```sh
-node src/cli.ts run --config examples/shop-stock/fennec.sim.ts --scenario examples/shop-stock/owner-away.json --against examples/shop-stock/runs/latest
+node src/cli.ts run --config examples/shop-stock/fennec.sim.ts --scenarios examples/shop-stock/scenarios --scenario owner-away --against examples/shop-stock/runs/latest
 ```
 
 With the owner saying yes to everything, 24 customers are turned away, the cash ends at $1,259 and is below zero on five days.
+`owner-away` is three lines: a saved scenario that builds on the month the example runs and changes only the owner's instructions.
 
 ## Use it with your agent
 
@@ -167,6 +168,59 @@ through as many months as you can describe. An event of a type the simulation ha
 Rules (`rules`, below) are for what follows from the state and cannot be dated in advance: "two days after a ticket goes
 unanswered, the customer writes again".
 
+## Scenarios: saved, tweaked, run again
+
+A scenario is one saved situation: a JSON file in a `scenarios/` folder, named by its file. Besides the events it can say how long
+the run is, what the world starts with, and how each played part is instructed.
+
+```json
+{
+  "about": "A billing bug in a month when the manager is hard to reach.",
+  "days": 30,
+  "given": { "open_tickets": 12 },
+  "actors": { "manager": { "add": "You answer the desk once a day at most, in the evening." } },
+  "events": [
+    { "id": "bug", "day": 3, "hour": 9, "type": "new_tickets", "name": "A billing bug: 40 tickets about double charges.", "data": { "count": 40, "about": "double charge" } },
+    { "id": "outage", "day": 11, "type": "outage", "name": "The order system goes down.", "data": { "on": true } }
+  ]
+}
+```
+
+`given` reaches the simulation's `setup({ given })`, so the same simulation can start from different worlds. Under `actors`,
+`add` puts words after a part's instructions and `brief` replaces them: changing how the owner or the world behaves is a line in
+a file, not a change to the code.
+
+**A tweak is a scenario that builds on another** and says only what differs:
+
+```json
+{
+  "about": "The same month, with a second bug and no outage.",
+  "extends": "billing-bug",
+  "drop": ["outage"],
+  "events": [{ "day": 18, "type": "new_tickets", "name": "A second bug: 25 tickets about a login loop.", "data": { "count": 25, "about": "login loop" } }]
+}
+```
+
+An event with the `id` of one it builds on takes that one's place; an id under `drop` is left out; anything else is added. A fix to
+the scenario underneath reaches every tweak of it.
+
+```sh
+npx fennec-simulations scenarios                                  # the saved ones, listed
+npx fennec-simulations run --scenario billing-bug                 # run one by name
+npx fennec-simulations scenario second-bug                        # one as it would run, with what it builds on folded in
+npx fennec-simulations scenario diff billing-bug second-bug       # how two differ, in sentences
+
+# change something for one run, and keep the change as a scenario of its own
+npx fennec-simulations run --scenario billing-bug --brief-add "manager=You are on holiday. Refuse everything." --days 14 --save-as manager-away
+
+# run an earlier run's scenario again exactly as it was, set against that run (after a change to your prompt, say)
+npx fennec-simulations run --rerun runs/support-desk/<a run>
+```
+
+Every run keeps the scenario it ran, whole, with a short mark of what it makes happen (`run.scenario`). So a run can be repeated
+after its files changed, and when two runs are set against each other the report says first whether they ran the same situation
+and, if not, what differed. Two runs of different scenarios are not a before and an after of one change.
+
 ## Played parts
 
 A rule can say "orders arrive three days later". It cannot say whether a careful founder would approve *this* draft, or how a
@@ -278,6 +332,8 @@ itself. To see that, run with `--no-cache` and another `--seed`.
 | `renderRun(run, before?)`, `writeRun(run, dir, before?)`, `loadRun(path)` | The report as one HTML file, and a run read back. |
 | `folderCache(dir)`, `memoryCache()` | The reply cache. |
 | `ScenarioEvent`, `SimEvent` | A curated event, and an event as a run records it (its time, whose doing it was, its words). |
+| `loadScenario(name, dir)`, `listScenarios(dir)`, `saveScenario(dir, name, file)`, `buildOn(base, file)` | Saved scenarios: read one with what it builds on folded in, list a folder, keep one, build one on another. |
+| `scenarioDiff(a, b)`, `scenarioDigest(s)` | How two scenarios differ, in sentences, and the mark of what one makes happen. |
 | `Actor`, `Decision`, `world.decide(name, context)`, `ActorModel` | The played parts: who they are, what they can be asked, the asking, and the model that plays them. |
 | `pretendClock(start)`, `dice(seed)` | The clock and the seeded dice, if you want them outside a simulation. |
 
@@ -292,7 +348,7 @@ See [SECURITY.md](SECURITY.md).
 ```sh
 npm test                    # the tests
 npm run typecheck
-node scripts/mutations.mjs  # puts twenty-three real bugs into a copy of the code, one at a time, and expects the tests to catch each
+node scripts/mutations.mjs  # puts thirty-six real bugs into a copy of the code, one at a time, and expects the tests to catch each
 ```
 
 ## License

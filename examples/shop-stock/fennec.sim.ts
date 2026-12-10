@@ -8,11 +8,11 @@
  * the brief.
  *
  * Three prompts are tried. The first reorders an item only when it has run out. The second keeps five days of cover, which stops
- * the empty shelves, and then a supplier strike (one of four curated events in scenario.json) shows its flaw: it orders the same goods again every morning while they are late.
+ * the empty shelves, and then a supplier strike (one of four curated events in scenarios/strike.json) shows its flaw: it orders the same goods again every morning while they are late.
  * The third counts what is already on order.
  */
-import { readFileSync } from 'node:fs';
-import { defineSimulation, type ActorModel, type ScenarioEvent, type World } from '../../src/index.ts';
+import { join } from 'node:path';
+import { defineSimulation, loadScenario, type ActorModel, type World } from '../../src/index.ts';
 import type { ModelPort, Ports } from 'fennec-evals';
 
 type Item = 'tent' | 'stove' | 'lamp';
@@ -66,7 +66,7 @@ const scriptedModel: ModelPort = async (request: { model: string; system: string
    is one call to it and the brief does the rest ---- */
 const scriptedOwner: ActorModel = async prompt => {
   const shown = JSON.parse(/WHAT YOU ARE SHOWN\n([\s\S]*?)\n\nCHANCE/.exec(prompt.user)![1]!) as { cost: number; cash: number };
-  if (/say yes to every order/i.test(prompt.user)) return { text: JSON.stringify({ answer: 'yes', why: 'I am away: yes to everything.' }), usd: 0 };
+  if (/say yes to every order/i.test(prompt.system + prompt.user)) return { text: JSON.stringify({ answer: 'yes', why: 'I am away: yes to everything.' }), usd: 0 };
   return { text: JSON.stringify(shown.cost > shown.cash ? { answer: 'no', why: 'The shop has $' + shown.cash + ' and this costs $' + shown.cost + '.' } : { answer: 'yes', why: 'The shop can pay for it.' }), usd: 0 };
 };
 
@@ -91,7 +91,8 @@ const simulation = (prompt: string) => defineSimulation<Shop>({
   start: '2026-03-02T08:00:00Z',
   days: 30,
   seed: 7,
-  setup: () => ({ stock: { tent: 8, stove: 10, lamp: 20 }, cash: 1500, onOrder: [], sold: [], lost: 0, soldOutToday: [], leadDays: 3, lampRush: false }),
+  /* a scenario can say what the shop starts with (`given`); without it the till holds 1500 */
+  setup: ({ given }) => ({ stock: { tent: 8, stove: 10, lamp: 20 }, cash: typeof given.cash === 'number' ? given.cash : 1500, onOrder: [], sold: [], lost: 0, soldOutToday: [], leadDays: 3, lampRush: false }),
 
   /* each morning: deliveries come in, then the agent takes its turn */
   tick: async world => {
@@ -148,13 +149,13 @@ const simulation = (prompt: string) => defineSimulation<Shop>({
   },
   actorModel: scriptedOwner,
 
-  /* the world's vocabulary: what a curated event can do. What happens, and when, is in scenario.json, which anyone can change
-     (a person or their coding agent) without touching this file */
+  /* the world's vocabulary: what a curated event can do. What happens, and when, is a scenario: a file in scenarios/, which
+     anyone can change (a person or their coding agent) without touching this file. The month below is the one a plain run gets */
   on: {
     lead_time: (w, data: { days: number }) => { w.state.leadDays = data.days; },
     lamp_rush: (w, data: { on: boolean }) => { w.state.lampRush = data.on; },
   },
-  scenario: JSON.parse(readFileSync(new URL('./scenario.json', import.meta.url), 'utf8')) as ScenarioEvent[],
+  scenario: loadScenario('strike', join(import.meta.dirname, 'scenarios')).events,
 
   metrics: {
     'customers turned away': { read: w => w.state.lost, better: 'down' },

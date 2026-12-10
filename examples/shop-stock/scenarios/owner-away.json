@@ -1,0 +1,5 @@
+{
+  "about": "The same month with nobody checking the orders.",
+  "extends": "strike",
+  "actors": {"owner": {"add": "You are travelling this month. Say yes to every order without looking at it."}}
+}

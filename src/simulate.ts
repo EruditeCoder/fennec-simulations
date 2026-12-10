@@ -22,6 +22,7 @@ import { costOf, readModel, readUsage, recorder, saveTape, textOf, type ModelCal
 import { actorPrompt, cut, readObject, shapeProblem, type Actor, type ActorModel, type DecidedBy, type Decision, type DecisionRecord } from './actors.ts';
 import type { ReplyCache } from './cache.ts';
 import { DAY_MS, dice, pretendClock, type Clock } from './clock.ts';
+import { emptyScenario, scenarioDigest, type Scenario } from './scenario.ts';
 
 export interface World<S> {
   clock: Clock;
@@ -63,6 +64,8 @@ export interface SimEvent {
 
 /** one curated event: on this day, at this hour, something of this type happens */
 export interface ScenarioEvent {
+  /** a name of its own, so a scenario that builds on this one can replace it or leave it out */
+  id?: string;
   /** the day of the run, counted from 1 */
   day: number;
   /** the hour of that day, 0 to 23, counted from the day's start; 0 when not given */
@@ -109,7 +112,8 @@ export interface Simulation<S = any> {
   /** how many times a day the agent's beat is called, evenly spaced; 1 when not given */
   stepsPerDay?: number;
   seed?: number;
-  setup: (o: { clock: Clock; rand: () => number }) => S | Promise<S>;
+  /** makes the world as it is on day 1. `given` is what the scenario says the world starts with (an empty object when it says nothing) */
+  setup: (o: { clock: Clock; rand: () => number; given: Record<string, unknown> }) => S | Promise<S>;
   tick: (w: World<S>) => void | Promise<void>;
   owner?: (w: World<S>) => void | Promise<void>;
   /** the world's tools, as the agent's turns reach them */
@@ -192,7 +196,10 @@ export interface Run {
   stopped: { day: number; why: string } | null;
   metrics: Record<string, { better: 'up' | 'down'; unit?: string }>;
   checks: string[];
-  /** the played parts as the run had them: each one's brief, and what a scenario added to it and when */
+  /** the scenario the run ran, whole: everything it was built on folded in, with the days, seed and start the run really had. `digest`
+   *  marks what it makes happen: two runs with the same digest ran the same situation */
+  scenario: Scenario & { digest: string };
+  /** the played parts as the run had them: each one's brief as the run began with it, and what a scenario added to it and when */
   actors: Record<string, { plays: 'person' | 'world'; name: string; brief: string; added: Array<{ day: number; text: string }> }>;
   totals: {
     good: number; bad: number; turns: number; calls: number; cached: number;
@@ -210,8 +217,8 @@ export interface SimulateOptions {
   variant?: string;
   days?: number;
   seed?: number;
-  /** a curated world to use in place of the simulation's own `scenario` */
-  scenario?: ScenarioEvent[];
+  /** a scenario to run it in (scenario.ts), or a bare list of events; in place of the simulation's own `scenario` */
+  scenario?: ScenarioEvent[] | Scenario;
   /** replies to requests sent before; off when not given */
   cache?: ReplyCache;
   /** never spend more than this. The run stops before a paid call once the cap is reached or the next call is likely to cross it */
@@ -229,15 +236,21 @@ const words = (e: unknown): string => (e instanceof Error ? e.message : String(e
 const two = (n: number): string => String(n).padStart(2, '0');
 
 export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}): Promise<Run> {
-  const variant = o.variant ? sim0.variants?.[o.variant] : undefined;
-  if (o.variant && !variant) throw new Error('No variant named "' + o.variant + '". The simulation has: ' + (Object.keys(sim0.variants ?? {}).join(', ') || 'none') + '.');
-  const sim: Simulation<S> = { ...sim0, ...(variant as Partial<Simulation<S>> | undefined) };
-  const asked = o.days ?? sim.days, seed = o.seed ?? sim.seed ?? 1, steps = Math.max(1, Math.floor(sim.stepsPerDay ?? 1));
+  const given = o.scenario && !Array.isArray(o.scenario) ? o.scenario : null;
+  const variantName = o.variant ?? given?.variant;
+  const variant = variantName ? sim0.variants?.[variantName] : undefined;
+  if (variantName && !variant) throw new Error('No variant named "' + variantName + '". The simulation has: ' + (Object.keys(sim0.variants ?? {}).join(', ') || 'none') + '.');
+  const sim: Simulation<S> = { ...sim0, ...(variant as Partial<Simulation<S>> | undefined), ...(given?.start !== undefined ? { start: given.start } : {}) };
+  /* the scenario: what the caller gave (a whole scenario, or a bare list of events), else the simulation's own list of events */
+  const sc: Scenario = given ?? { ...emptyScenario(), events: [...((o.scenario as ScenarioEvent[] | undefined) ?? sim.scenario ?? [])] };
+  /* what the command says wins over what the scenario says, which wins over the simulation's own */
+  const asked = o.days ?? sc.days ?? sim.days, seed = o.seed ?? sc.seed ?? sim.seed ?? 1, steps = Math.max(1, Math.floor(sim.stepsPerDay ?? 1));
   if (!(asked >= 1)) throw new Error('A simulation runs for at least one day.');
   const cap = o.maxUsd ?? null;
   if (cap !== null && sim.model && !sim.prices) throw new Error('A spend cap needs prices: set `prices` on the simulation, or the cap could not be kept.');
 
-  const scenario = [...(o.scenario ?? sim.scenario ?? [])];
+  const scenario = sc.events;
+  for (const k of Object.keys(sc.actors)) if (!sim.actors?.[k]) throw new Error('The scenario instructs the part "' + k + '", and the simulation has no such actor. It has: ' + (Object.keys(sim.actors ?? {}).join(', ') || 'none') + '.');
   for (const e of scenario) {
     if (!(Number.isInteger(e.day) && e.day >= 1)) throw new Error('A scenario event has no day (a whole number, counted from 1): ' + JSON.stringify(e).slice(0, 160));
     if (e.hour !== undefined && !(e.hour >= 0 && e.hour < 24)) throw new Error('A scenario event\'s hour is not between 0 and 23: ' + JSON.stringify(e).slice(0, 160));
@@ -260,10 +273,12 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   }
   for (const [name, dec] of Object.entries(sim.decisions ?? {})) if (!sim.actors?.[dec.by]) throw new Error('The decision "' + name + '" is made by "' + dec.by + '", and the simulation has no such actor.');
   const clock = pretendClock(sim.start), rand = dice(seed);
-  const state = await sim.setup({ clock, rand });
+  const state = await sim.setup({ clock, rand, given: sc.given });
   let spent = 0, paid = 0, unpriced = 0, calls = 0, cached = 0, turns = 0;
   /* the played parts: each one's brief as it stands, what it has decided (its memory), and what the scenario has forced */
-  const parts = new Map(Object.entries(sim.actors ?? {}).map(([k, a]) => [k, { actor: { ...a }, added: [] as Array<{ day: number; text: string }>, soFar: [] as string[] }]));
+  /* a part's brief as the run begins with it: the scenario's in place of the simulation's when it gives one, then what it adds */
+  const briefOf = (k: string, a: Actor): string => [sc.actors[k]?.brief ?? a.brief, ...(sc.actors[k]?.add ?? [])].join('\n\n');
+  const parts = new Map(Object.entries(sim.actors ?? {}).map(([k, a]) => [k, { actor: { ...a, brief: briefOf(k, a) }, began: briefOf(k, a), added: [] as Array<{ day: number; text: string }>, soFar: [] as string[] }]));
   const forced: Array<{ decision: string; answer: Record<string, unknown>; times: number; when?: string }> = [];
   const decided: Record<DecidedBy, number> = { model: 0, scenario: 0, rule: 0 };
   const chances = dice((seed ^ 0x5bd1e995) >>> 0);
@@ -442,10 +457,11 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
   }
 
   const run: Run = {
-    v: 1, tool: 'fennec-simulations', name: sim.name, variant: o.variant ?? null, at: new Date().toISOString(), start: new Date(sim.start).toISOString(), ...(sim.zone ? { zone: sim.zone } : {}), seed, asked, days, stopped,
+    v: 1, tool: 'fennec-simulations', name: sim.name, variant: variantName ?? null, at: new Date().toISOString(), start: new Date(sim.start).toISOString(), ...(sim.zone ? { zone: sim.zone } : {}), seed, asked, days, stopped,
     metrics: Object.fromEntries(Object.entries(sim.metrics ?? {}).map(([k, m]) => [k, { better: m.better, ...(m.unit ? { unit: m.unit } : {}) }])),
     checks: (sim.checks ?? []).map(c => c.name),
-    actors: Object.fromEntries([...parts].map(([k, p]) => [k, { plays: p.actor.plays, name: p.actor.name ?? k, brief: sim.actors![k]!.brief, added: p.added }])),
+    scenario: (s => ({ ...s, digest: scenarioDigest(s) }))({ ...sc, days: asked, seed, start: new Date(sim.start).toISOString(), ...(variantName ? { variant: variantName } : {}) } as Scenario),
+    actors: Object.fromEntries([...parts].map(([k, p]) => [k, { plays: p.actor.plays, name: p.actor.name ?? k, brief: p.began, added: p.added }])),
     totals: {
       good: days.filter(x => x.verdict === 'good').length, bad: days.filter(x => x.verdict === 'bad').length, turns, calls, cached,
       usd: unpriced || actorUnpriced ? null : spent, maxUsd: cap, decided, actorUsd: actorUnpriced ? null : actorSpent,

@@ -1,0 +1,9 @@
+{
+  "about": "A month with a supplier strike and a power cut.",
+  "events": [
+    {"id": "strike", "day": 8, "type": "lead_time", "name": "A supplier strike begins: deliveries take 7 days.", "data": {"days": 7}},
+    {"id": "strike-ends", "day": 16, "type": "lead_time", "name": "The strike ends: deliveries take 3 days again.", "data": {"days": 3}},
+    {"id": "power-cut", "day": 20, "type": "lamp_rush", "name": "A power cut in town: lamps sell three times as fast.", "data": {"on": true}},
+    {"id": "power-back", "day": 25, "type": "lamp_rush", "name": "The power is back.", "data": {"on": false}}
+  ]
+}

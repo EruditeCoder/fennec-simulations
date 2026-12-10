@@ -2,6 +2,7 @@
  * Run against run: the same simulation before and after a change. Day by day, which days turned good and which turned bad; metric
  * by metric, where each line ends and how often it went backward; and the first day the two runs stop being the same run.
  */
+import { scenarioDiff } from './scenario.ts';
 import type { DayVerdict, Run } from './simulate.ts';
 
 /** the days (counted from 1) on which a metric moved the wrong way from its last reading */
@@ -46,6 +47,9 @@ export interface Comparison {
   partsAt: number | null;
   usdBefore: number | null;
   usdAfter: number | null;
+  /** how the two runs' scenarios differ, a sentence a difference: empty when they ran the same situation, null when a run was made
+   *  before runs kept their scenario. Two runs of different scenarios are not a before and an after of one change */
+  scenario: string[] | null;
 }
 
 export function compareRuns(before: Run, after: Run): Comparison {
@@ -64,7 +68,7 @@ export function compareRuns(before: Run, after: Run): Comparison {
     const change: MetricChange['change'] = b === null || a === null ? 'unknown' : a === b ? 'same' : (m.better === 'up' ? a > b : a < b) ? 'better' : 'worse';
     return { name, better: m.better, ...(m.unit ? { unit: m.unit } : {}), before: b, after: a, change, backwardBefore: backwardDays(before, name).length, backwardAfter: backwardDays(after, name).length };
   });
-  return { days, metrics, fixed: days.filter(d => d.change === 'fixed').length, broke: days.filter(d => d.change === 'broke').length, partsAt, usdBefore: before.totals.usd, usdAfter: after.totals.usd };
+  return { days, metrics, fixed: days.filter(d => d.change === 'fixed').length, broke: days.filter(d => d.change === 'broke').length, partsAt, usdBefore: before.totals.usd, usdAfter: after.totals.usd, scenario: before.scenario && after.scenario ? scenarioDiff(before.scenario, after.scenario) : null };
 }
 
 /** worth failing a build over: a day that was good is bad, or a metric ends worse */

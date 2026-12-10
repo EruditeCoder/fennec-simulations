@@ -33,6 +33,19 @@ const MUTATIONS = [
   { name: 'a day that turned bad is not counted', file: 'src/compare.ts', from: "b.verdict === 'good' && a.verdict === 'bad' ? 'broke'", to: "b.verdict === 'good' && a.verdict === 'bad' ? 'same'" },
   { name: 'a metric that ends worse is called better', file: 'src/compare.ts', from: "(m.better === 'up' ? a > b : a < b) ? 'better' : 'worse'", to: "(m.better === 'up' ? a > b : a < b) ? 'better' : 'better'" },
   { name: 'text from a run can close the data block of the report page', file: 'src/report.ts', from: ".replace(/</g, '\\\\u003c')", to: '' },
+  { name: 'an event a scenario leaves out still happens', file: 'src/scenario.ts', from: 'if (e.id !== undefined && drop.has(e.id)) continue;', to: '' },
+  { name: 'an event that takes another\'s place is added beside it', file: 'src/scenario.ts', from: 'if (e.id !== undefined && mine.has(e.id)) { out.events.push(mine.get(e.id)!); placed.add(e.id); } else out.events.push(e);', to: 'out.events.push(e);' },
+  { name: 'new instructions keep what was added to the old ones', file: 'src/scenario.ts', from: '{ brief: n.brief, add: listOf(n.add) }', to: '{ brief: n.brief, add: [...(b?.add ?? []), ...listOf(n.add)] }' },
+  { name: 'a scenario that builds on itself is not refused', file: 'src/scenario.ts', from: 'if (seen.includes(file)) throw', to: 'if (seen.length > 40) throw' },
+  { name: 'a mistyped key in a scenario is ignored', file: 'src/scenario.ts', from: 'if (unknown.length) throw', to: 'if (false) throw' },
+  { name: 'a renamed scenario gets another mark', file: 'src/scenario.ts', from: 'const body = { days: s.days ?? null,', to: 'const body = { name: s.name, days: s.days ?? null,' },
+  { name: 'a changed event goes unsaid when two scenarios are compared', file: 'src/scenario.ts', from: 'const changed = after.events.filter(e => e.id !== undefined && b.has(key(e)) && !same(b.get(key(e)), e));', to: 'const changed: ScenarioEvent[] = [];' },
+  { name: 'a scenario already kept is overwritten', file: 'src/scenario.ts', from: 'if (existsSync(file) && !o.replace) throw', to: 'if (false) throw' },
+  { name: 'what a scenario gives the world never reaches setup', file: 'src/simulate.ts', from: 'given: sc.given });', to: 'given: {} });' },
+  { name: 'a scenario\'s instructions never reach the played part', file: 'src/simulate.ts', from: '[sc.actors[k]?.brief ?? a.brief, ...(sc.actors[k]?.add ?? [])]', to: '[a.brief]' },
+  { name: 'the days the command asks for lose to the scenario\'s', file: 'src/simulate.ts', from: 'o.days ?? sc.days ?? sim.days', to: 'sc.days ?? o.days ?? sim.days' },
+  { name: 'a run forgets how many days it really ran', file: 'src/simulate.ts', from: '{ ...sc, days: asked, seed,', to: '{ ...sc, seed,' },
+  { name: 'two runs of different scenarios are compared as one change', file: 'src/compare.ts', from: 'scenario: before.scenario && after.scenario ? scenarioDiff(before.scenario, after.scenario) : null', to: 'scenario: []' },
 ];
 
 let holes = 0;
