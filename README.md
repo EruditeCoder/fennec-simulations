@@ -318,8 +318,8 @@ trial: {
 },
 ```
 
-Your agent's code does not change and never learns of these tools. The simulation lists them in every request the agent sends
-its model, with your brief; when the model calls one, the simulation runs it, hands the result back and lets the model go on, so
+Your agent's code does not change and never learns of these tools. The simulation lists them, with your brief, in every request
+in which the agent offers its model tools of its own (a request with none, a summary say, is left as it is); when the model calls one, the simulation runs it, hands the result back and lets the model go on, so
 the reply the agent gets holds only calls to tools it really has. The exchange stays in the conversation: the agent's later
 requests are sent with it in place. Every call is in its day's record (`day.trials`) and in the report, which lists each tool with
 how often the model reached for it and how often it was refused.
@@ -390,7 +390,7 @@ See [SECURITY.md](SECURITY.md).
 ```sh
 npm test                    # the tests
 npm run typecheck
-node scripts/mutations.mjs  # puts forty-six real bugs into a copy of the code, one at a time, and expects the tests to catch each
+node scripts/mutations.mjs  # puts forty-seven real bugs into a copy of the code, one at a time, and expects the tests to catch each
 ```
 
 ## License

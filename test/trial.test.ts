@@ -124,6 +124,14 @@ test('a second run answers every request from the reply cache, and the tools on 
   assert.deepEqual(again.days[0]!.trials, first.days[0]!.trials);
 });
 
+test('a request that carries no tools is sent as it is: the tools on trial are for steps in which the agent lets its model act', async () => {
+  const seen: Array<{ tools?: unknown; system: string }> = [];
+  const run = await simulate(shop(async request => { seen.push(structuredClone(request) as never); return { model: 'm', content: [{ type: 'text', text: 'The week in one line.' }], usage: USAGE }; }, {
+    tick: async w => { await w.turn('summary', {}, async ({ model }) => { const r = await model({ model: 'm', system: 'Sum up the week.', messages: [{ role: 'user', content: 'Go.' }] }); return (r.content as Block[])[0]!.text!; }); },
+  }));
+  assert.deepEqual([seen.length, seen[0]!.tools, seen[0]!.system, run.days[0]!.turns[0]!.text, run.days[0]!.trials], [1, undefined, 'Sum up the week.', 'The week in one line.', undefined]);
+});
+
 test('tools on trial: a name the agent already uses, a request that is not in the Messages shape and a model that never comes back are each said', async () => {
   const clash = await simulate(shop(brain([]), { trial: { tools: { count: { description: 'x', input_schema: {}, run: () => 1 } } } }));
   assert.match(clash.days[0]!.turns[0]!.error!, /The tool on trial "count" has the name of a tool the agent already has/);

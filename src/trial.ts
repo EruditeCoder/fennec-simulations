@@ -7,7 +7,8 @@
  * the simulated world (`run`: plain code for the design's hard rules, a played part for what the world would answer). The
  * harness then does three things the agent's own code never notices:
  *
- *   - it lists the tools in every request the agent sends its model, with a note of your writing on how they are meant to be used
+ *   - it lists the tools in every request in which the agent offers its model tools of its own, with a note of your writing on how
+ *     they are meant to be used (a request with no tools, a summary say, is left as it is: it is not asking the model to act)
  *   - when the model calls one, it runs it, hands the result back to the model and lets the model go on, so the reply the agent
  *     finally gets holds only calls to tools the agent really has
  *   - it keeps that exchange in the conversation: the agent's later requests do not hold it (the agent never saw it), so it is
@@ -86,7 +87,9 @@ export function trialDesk<W>(trial: Trial<W>) {
      *  back where they happened */
     offer(request: unknown): Request {
       if (!isRequest(request)) throw new Error('Tools on trial need the model\'s requests in the Anthropic Messages shape (a `messages` list): this request has none.');
-      const own = (request.tools ?? []).map(t => t.name), clash = names.find(n => own.includes(n));
+      /* a request that carries no tools is not asking the model to act (a summary, a rewrite of notes): it goes as it is */
+      if (!request.tools?.length) return request;
+      const own = request.tools.map(t => t.name), clash = names.find(n => own.includes(n));
       if (clash) throw new Error('The tool on trial "' + clash + '" has the name of a tool the agent already has. Give it another name.');
       const messages: Message[] = [];
       const kept = [...(convs.get(keyOf(request)) ?? [])];
