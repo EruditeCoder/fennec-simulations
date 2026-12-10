@@ -1,10 +1,15 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asFile, buildOn, compareRuns, defineSimulation, emptyScenario, listScenarios, loadRun, loadScenario, parseScenario, renderRun, saveScenario, scenarioDiff, scenarioDigest, simulate, writeRun, type ActorModel, type Scenario, type ScenarioFile, type Simulation } from '../src/index.ts';
+
+/* every folder a test makes is removed when this file's tests end, so runs leave nothing behind in the system's temp folder */
+const temps: string[] = [];
+after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
+const tempDir = (prefix: string): string => { const d = mkdtempSync(join(tmpdir(), prefix)); temps.push(d); return d; };
 
 /* a till: each day the clerk asks the keeper whether to open, and an open day takes what the day's trade is worth. A scenario can
    say what is in the till at the start, how the keeper is instructed and when trade changes */
@@ -25,7 +30,7 @@ const till = (extra: Partial<Simulation<Till>> = {}): Simulation<Till> => define
 /* a stand-in for the model that plays the keeper: it does what its instructions say, and the test sees what it was sent */
 const keeper = (seen: string[]): ActorModel => async p => { seen.push(p.system + '\n' + p.user); return { text: JSON.stringify({ answer: /Stay shut/.test(p.system + p.user) ? 'no' : 'yes', why: 'As told.' }), usd: 0 }; };
 const folder = (files: Record<string, unknown>): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'fennec-scenarios-'));
+  const dir = tempDir('fennec-scenarios-');
   for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name + '.json'), typeof body === 'string' ? body : JSON.stringify(body));
   return dir;
 };
@@ -128,7 +133,7 @@ test('a run keeps its scenario whole, so it can be run again as it was, and two 
   const dir = folder({ week: BASE, shut: { extends: 'week', actors: { keeper: { brief: 'Stay shut.' } } } });
   const first = await simulate(till({ actorModel: keeper([]) }), { scenario: loadScenario('week', dir), days: 3, seed: 9 });
   /* through a file and back, as a finished run is */
-  const out = mkdtempSync(join(tmpdir(), 'fennec-run-'));
+  const out = tempDir('fennec-run-');
   writeRun(first, out);
   const { digest, ...kept } = loadRun(out).scenario;
   const again = await simulate(till({ actorModel: keeper([]) }), { scenario: kept });
@@ -147,6 +152,17 @@ test('a run keeps its scenario whole, so it can be run again as it was, and two 
   assert.deepEqual([own.scenario.name, own.scenario.events.length, own.days[0]!.metrics.cash], [null, 1, 3]);
 });
 
+test('a variant chosen for the run is the agent\'s change, not the world\'s: two variants of one scenario ran the same scenario', async () => {
+  const sim = till({ actorModel: keeper([]), variants: { shut: { actors: { keeper: { plays: 'person', brief: 'Stay shut.' } } } } });
+  const s = buildOn(emptyScenario(), { ...BASE, name: 'week' });
+  const open = await simulate(sim, { scenario: s }), shut = await simulate(sim, { scenario: s, variant: 'shut' });
+  assert.deepEqual([shut.variant, shut.scenario.variant, shut.scenario.digest === open.scenario.digest], ['shut', undefined, true]);
+  assert.deepEqual(compareRuns(open, shut).scenario, []);
+  assert.notDeepEqual(shut.days.map(d => d.metrics.cash), open.days.map(d => d.metrics.cash));
+  /* a variant the scenario itself names stays part of the scenario */
+  assert.equal((await simulate(sim, { scenario: buildOn(s, { variant: 'shut' }) })).scenario.variant, 'shut');
+});
+
 test('a scenario is kept under a name and reads back the same; one already there is not overwritten', () => {
   const dir = folder({ week: BASE });
   const s: Scenario = buildOn(loadScenario('week', dir), { actors: { keeper: { add: 'Smile.' } }, days: 8 });
@@ -160,7 +176,7 @@ test('a scenario is kept under a name and reads back the same; one already there
 });
 
 test('the command line: list, run by name with a change kept as a new scenario, and run an earlier run again', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'fennec-cli-'));
+  const dir = tempDir('fennec-cli-');
   mkdirSync(join(dir, 'scenarios'));
   writeFileSync(join(dir, 'scenarios', 'week.json'), JSON.stringify(BASE));
   writeFileSync(join(dir, 'fennec.sim.mjs'), [
@@ -194,4 +210,63 @@ test('the command line: list, run by name with a change kept as a new scenario, 
   assert.doesNotMatch(again.stdout, /did not run the same scenario/);
   assert.equal(loadRun(join(dir, 'runs', 'again')).scenario.digest, loadRun(join(dir, 'runs', 'shut')).scenario.digest);
   assert.match(cli('run', '--scenario', 'weak').stderr, /No scenario "weak"/);
+});
+
+test('a scenario file named by its path on the command line is found from the folder the command runs in', () => {
+  const dir = tempDir('fennec-cli-');
+  mkdirSync(join(dir, 'scenarios'));
+  mkdirSync(join(dir, 'elsewhere'));
+  writeFileSync(join(dir, 'scenarios', 'week.json'), JSON.stringify(BASE));
+  writeFileSync(join(dir, 'scenarios', 'a.json'), JSON.stringify({ extends: 'week', days: 2 }));
+  /* a file outside the scenarios folder: what it extends is found from its own folder */
+  writeFileSync(join(dir, 'elsewhere', 'week.json'), JSON.stringify({ ...BASE, days: 7 }));
+  writeFileSync(join(dir, 'elsewhere', 'b.json'), JSON.stringify({ extends: 'week', seed: 3 }));
+  writeFileSync(join(dir, 'fennec.sim.mjs'), [
+    'export default {',
+    '  name: "till", start: "2026-03-02T09:00:00Z", days: 3,',
+    '  setup: ({ given }) => ({ cash: given.cash ?? 0, trade: 10 }),',
+    '  tick: w => { w.state.cash += w.state.trade; },',
+    '  actors: { keeper: { plays: "person", brief: "Open every day." } },',
+    '  on: { trade: (w, data) => { w.state.trade = data.worth; } },',
+    '  metrics: { cash: { read: w => w.state.cash, better: "up" } },',
+    '};',
+  ].join('\n'));
+  const cli = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, '..', 'src', 'cli.ts'), ...args], { cwd: dir, encoding: 'utf8' });
+  const shown = cli('scenario', join('scenarios', 'a.json'));
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual((({ name, builds_on, days }) => ({ name, builds_on, days }))(JSON.parse(shown.stdout) as { name: string; builds_on: string[]; days: number }), { name: 'a', builds_on: ['week'], days: 2 });
+  const other = JSON.parse(cli('scenario', join('elsewhere', 'b.json')).stdout) as { days: number; seed: number };
+  assert.deepEqual([other.days, other.seed], [7, 3]);
+  const ran = cli('run', '--scenario', join('scenarios', 'a.json'), '--no-cache', '--out', 'runs/a');
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual([loadRun(join(dir, 'runs', 'a')).scenario.name, loadRun(join(dir, 'runs', 'a')).days.length], ['a', 2]);
+  assert.match(cli('scenario', 'diff', join('scenarios', 'a.json'), join('elsewhere', 'b.json')).stdout, /Days: 2 before, 7 now\./);
+  /* a name still means the scenarios folder, and a path relative to that folder still reads as it did */
+  assert.equal(cli('scenario', 'a').status, 0);
+  assert.equal(cli('scenario', 'a.json').status, 0);
+});
+
+test('a file that is not JSON, or that another reaches by path and is not a scenario, is said to be so and nothing in it is repeated', () => {
+  const dir = folder({ week: BASE, typo: { dayz: 3 } });
+  const outside = tempDir('fennec-outside-');
+  writeFileSync(join(outside, 'passwd'), 'root:x:0:0:secret-line:/root:/bin/sh\n');
+  writeFileSync(join(outside, 'package.json'), JSON.stringify({ name: 'private-thing', token_key: 'x' }));
+  writeFileSync(join(outside, 'list.json'), JSON.stringify(['secret-item']));
+  writeFileSync(join(dir, 'text.json'), 'secret-text { not json');
+  writeFileSync(join(dir, 'via-passwd.json'), JSON.stringify({ extends: join(outside, 'passwd') }));
+  writeFileSync(join(dir, 'via-package.json'), JSON.stringify({ extends: join(outside, 'package.json') }));
+  writeFileSync(join(dir, 'via-list.json'), JSON.stringify({ extends: join(outside, 'list.json') }));
+  writeFileSync(join(dir, 'via-typo.json'), JSON.stringify({ extends: 'typo.json' }));
+  assert.throws(() => loadScenario('text', dir), { message: 'text.json is not JSON.' });
+  assert.throws(() => loadScenario('via-passwd', dir), { message: 'passwd is not JSON.' });
+  assert.throws(() => loadScenario('via-package', dir), { message: 'package.json is not a scenario.' });
+  assert.throws(() => loadScenario('via-list', dir), { message: 'list.json is not a scenario.' });
+  assert.throws(() => loadScenario('via-typo', dir), { message: 'typo.json is not a scenario.' });
+  /* a file the person names, by name or by path, is told about in full, as is one another reaches by name in its folder */
+  assert.throws(() => loadScenario('typo', dir), /a key a scenario does not have: dayz/);
+  assert.throws(() => loadScenario(join(outside, 'package.json'), dir), /a key a scenario does not have: token_key/);
+  writeFileSync(join(dir, 'via-name.json'), JSON.stringify({ extends: 'typo' }));
+  assert.throws(() => loadScenario('via-name', dir), /a key a scenario does not have: dayz/);
+  assert.throws(() => parseScenario('{"days": ', 'x.json'), { message: 'x.json is not JSON.' });
+  assert.match(listScenarios(dir).find(l => l.name === 'via-passwd')!.error!, /^passwd is not JSON\.$/);
 });

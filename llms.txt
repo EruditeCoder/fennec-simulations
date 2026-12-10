@@ -1,0 +1,45 @@
+# fennec-simulations
+
+> Run an AI agent for weeks of simulated days on a pretend clock, in a world scripted as data, and see where it gets better, gets
+> worse or gets stuck. A TypeScript library and command for Node 24 or later. Each day the agent takes its turns, a scenario's
+> events happen, played parts (a person or the world, played by a model from a brief) decide what they are asked, and checks give
+> the day a verdict. Runs are set against each other, kept repeatable by a seed and a reply cache, and written as one HTML report
+> plus run.json. Every turn is kept as a fennec-evals tape.
+
+What it is not: it does not run your real tools or touch real systems (the simulation's `tools` answer from its state), it does not
+call any service itself, and its world is only as true as the scenario and briefs you write.
+
+## Start here
+
+- [README](https://github.com/EruditeCoder/fennec-simulations/blob/main/README.md): what it does, a simulation file, the command line.
+- [AGENTS.md](https://github.com/EruditeCoder/fennec-simulations/blob/main/AGENTS.md): instructions for a coding agent using or changing it.
+- [Skill: make-simulable](https://github.com/EruditeCoder/fennec-simulations/blob/main/skills/make-simulable/SKILL.md): wire an agent in and prove it for free.
+- [Skill: write-scenario](https://github.com/EruditeCoder/fennec-simulations/blob/main/skills/write-scenario/SKILL.md): write the month it lives through.
+
+## Wiring
+
+- `fennec.sim.ts` exports `defineSimulation({ name, start, days, setup, tick, tools, on, rules, actors, decisions, actorModel,
+  trial, metrics, checks, invariants, model, prices, variants })`.
+- The agent reads time from `world.clock` and acts through the `model` and `tool` ports `world.turn(kind, input, fn)` hands it.
+- `world.decide(name, context)` asks a played part; `world.note(text)` writes the day's record; `world.stop(why)` ends a run.
+
+## Running
+
+- `fennec-simulations run [--scenario name] [--days n] [--seed n] [--against run] [--rerun run] [--max-usd x] [--json]`. Exit 0:
+  done, nothing worse. 1: worse against the earlier run. 2: usage error or failure.
+- `compare <a> <b>`, `show <run> [--day n]`, `scenarios`, `scenario <name>`, `scenario diff <a> <b>`, `init`.
+- Each run writes report.html, run.json, report.md and tapes/, and adds report.md to GITHUB_STEP_SUMMARY when that is set.
+
+## What to tell people
+
+- Runs hold prompts and everything the agent wrote: keep them out of git (`init` does this).
+- A played part's decisions are assumptions from its brief; force a decision both ways with a scenario when it matters.
+- A good day is only what the checks say. One seed is one sample.
+- The reply cache makes a rerun free and identical; use `--no-cache` and another `--seed` to see the model vary.
+- Tools on trial read requests in the Anthropic Messages shape.
+
+## Reference
+
+- [Docs](https://github.com/EruditeCoder/fennec-simulations/blob/main/docs/README.md): scenarios, played parts, tools on trial.
+- [Simulation types](https://github.com/EruditeCoder/fennec-simulations/blob/main/src/simulate.ts) and [scenario schema](https://github.com/EruditeCoder/fennec-simulations/blob/main/schema/scenario.schema.json)
+- [Security](https://github.com/EruditeCoder/fennec-simulations/blob/main/SECURITY.md)

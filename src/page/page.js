@@ -60,7 +60,7 @@
   if (R.scenario && R.scenario.name) meta.push('scenario ' + R.scenario.name);
   meta.push('seed ' + R.seed);
   if (R.totals.maxUsd !== null) meta.push('spend cap ' + usd(R.totals.maxUsd));
-  if (B) meta.push('set against ' + (B.variant ? B.variant : 'an earlier run') + ' of ' + count(B.days.length, 'day'));
+  if (B) meta.push(B.variant ? 'set against the variant "' + B.variant + '" (' + count(B.days.length, 'day') + ')' : 'set against an earlier run of ' + count(B.days.length, 'day'));
   add(main, el('p', 'meta', meta.join(' · ')));
   if (R.note) add(main, el('p', 'meta', R.note));
   /* two runs of different scenarios are not a before and an after of one change: said before any figure is compared */

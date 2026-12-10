@@ -5,8 +5,8 @@
  * A report holds what the agent wrote on every simulated day: keep it where you keep the runs.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { backwardDays, compareRuns } from './compare.ts';
+import { isAbsolute, join, relative } from 'node:path';
+import { backwardDays, compareRuns, span } from './compare.ts';
 import type { Run } from './simulate.ts';
 
 const asset = (name: string): string => readFileSync(new URL('./page/' + name, import.meta.url), 'utf8');
@@ -44,14 +44,62 @@ export function renderRun(run: Run, before?: Run | null): string {
   ].join('\n');
 }
 
-/** writes run.json and report.html into a folder and returns the page's path */
+/** a run in one or two sentences: its days and verdicts, its model calls, what it spent, and where it stopped */
+export function runSummary(run: Run): string {
+  const t = run.totals;
+  return run.days.length + ' day' + (run.days.length === 1 ? '' : 's') + (run.checks.length ? ': ' + t.good + ' good, ' + t.bad + ' bad' : '') + '. ' + t.calls + ' model call' + (t.calls === 1 ? '' : 's') + (t.cached ? ', ' + t.cached + ' from the cache' : '')
+    + (t.usd !== null ? '. Spent $' + t.usd.toFixed(4) : '') + '.' + (run.stopped ? ' Stopped on day ' + run.stopped.day + ': ' + run.stopped.why + '.' : '');
+}
+
+/* text from a run set in Markdown: on one line, no markup, and nothing that a table or a code span reads as its own */
+const mdCell = (s: string): string => s.replace(/[\r\n]+/g, ' ').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/([\\`*_|[\]])/g, '\\$1');
+const reading = (v: number | null): string => (v === null ? '–' : String(Math.round(v * 1000) / 1000));
+
+/**
+ * The run as a short Markdown summary, for a terminal, a pull request or a CI job's summary: the totals, the days that turned bad or
+ * good against the earlier run when there is one, each metric's first and last reading, and where the page is.
+ */
+export function renderMarkdown(run: Run, before?: Run | null, page?: string): string {
+  const lines = ['## fennec-simulations: ' + mdCell(run.name + (run.variant ? ', ' + run.variant : '')), '', runSummary(run)];
+  if (run.scenario?.name) lines.push('Scenario ' + mdCell(run.scenario.name) + ', seed ' + run.seed + '.');
+  if (before) {
+    const c = compareRuns(before, run);
+    lines.push('', 'Against the earlier run' + (before.variant ? ' (' + mdCell(before.variant) + ')' : '') + ': ' + c.fixed + ' day' + (c.fixed === 1 ? '' : 's') + ' turned good, ' + c.broke + ' turned bad.');
+    if (c.scenario?.length) lines.push('The two runs did not run the same scenario: ' + mdCell(c.scenario.join(' ')));
+    const moved = c.days.filter(d => d.change === 'broke' || d.change === 'fixed');
+    if (moved.length) {
+      lines.push('', '| Day | Before | Now | Failed now |', '| ---: | --- | --- | --- |');
+      for (const d of [...moved.filter(d => d.change === 'broke'), ...moved.filter(d => d.change === 'fixed')]) {
+        const now = run.days[d.day - 1]!;
+        lines.push('| ' + d.day + ' | ' + d.before + ' | ' + d.after + ' | ' + mdCell([...now.checks.filter(k => !k.pass).map(k => k.name + (k.note ? ' (' + k.note + ')' : '')), ...now.broken].join('; ')) + ' |');
+      }
+    }
+  }
+  const names = Object.keys(run.metrics);
+  if (names.length) {
+    const was = before ? compareRuns(before, run).metrics : [];
+    lines.push('', '| Metric | First | Last |' + (before ? ' Before, last | Change |' : ''), '| --- | ---: | ---: |' + (before ? ' ---: | --- |' : ''));
+    for (const name of names) {
+      const s = span(run, name), m = was.find(x => x.name === name);
+      lines.push('| ' + mdCell(name + (run.metrics[name]!.better === 'up' ? ' (higher is better)' : ' (lower is better)')) + ' | ' + reading(s.first) + ' | ' + reading(s.last) + ' |' + (before ? ' ' + reading(m?.before ?? null) + ' | ' + (m ? (m.change === 'unknown' ? 'not read' : m.change) : 'not read') + ' |' : ''));
+    }
+  }
+  if (page) lines.push('', 'Report: `' + page.replace(/`/g, '') + '`');
+  return lines.join('\n') + '\n';
+}
+
+/** writes run.json, report.html and report.md into a folder and returns the page's path */
 export function writeRun(run: Run, dir: string, before?: Run | null): string {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 2));
   const page = join(dir, 'report.html');
   writeFileSync(page, renderRun(run, before));
+  writeFileSync(join(dir, 'report.md'), renderMarkdown(run, before, shortPath(page)));
   return page;
 }
+
+/* a path as a person in this folder would type it, or whole when it is somewhere else */
+const shortPath = (p: string): string => { const rel = relative(process.cwd(), p); return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : p; };
 
 /** reads a run back: from a run.json, or from the folder that holds one */
 export function loadRun(path: string): Run {

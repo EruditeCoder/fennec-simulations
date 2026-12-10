@@ -1,0 +1,9 @@
+{
+  "events": [
+    {
+      "id": 1,
+      "day": 1,
+      "type": "trade"
+    }
+  ]
+}

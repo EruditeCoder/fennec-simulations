@@ -20,6 +20,8 @@ export interface ScenarioPart { brief?: string; add?: string | string[] }
 
 /** a scenario as it is written in a file */
 export interface ScenarioFile {
+  /** where an editor finds the file's schema (schema/scenario.schema.json). Read past by everything else: it never changes what runs */
+  $schema?: string;
   /** its name; the file's name when not given */
   name?: string;
   /** one line on what it is for */
@@ -57,7 +59,11 @@ export interface Scenario {
   events: ScenarioEvent[];
 }
 
-const KEYS = new Set(['name', 'about', 'extends', 'days', 'seed', 'start', 'variant', 'given', 'actors', 'events', 'drop']);
+/** the keys a scenario file may have; schema/scenario.schema.json lists the same ones, and a test holds the two together */
+export const SCENARIO_KEYS: readonly string[] = ['$schema', 'name', 'about', 'extends', 'days', 'seed', 'start', 'variant', 'given', 'actors', 'events', 'drop'];
+const KEYS = new Set(SCENARIO_KEYS);
+/** the keys an event in a scenario file may have; the schema's event lists the same ones */
+export const EVENT_KEYS: readonly string[] = ['id', 'day', 'hour', 'type', 'name', 'data', 'who'];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const listOf = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -68,7 +74,9 @@ export const emptyScenario = (): Scenario => ({ name: null, from: [], given: {},
 
 /** reads what a file holds as a scenario and refuses what it does not understand, so a mistyped key is said and not ignored */
 export function parseScenario(text: unknown, where: string): ScenarioFile {
-  const j = typeof text === 'string' ? JSON.parse(text) as unknown : text;
+  let j = text;
+  /* JSON.parse quotes the text it could not read: a file that is not JSON is said to be so, and none of it is repeated */
+  if (typeof text === 'string') try { j = JSON.parse(text) as unknown; } catch (e) { if (e instanceof SyntaxError) throw new Error(where + ' is not JSON.'); throw e; }
   if (Array.isArray(j)) return checked({ events: j as ScenarioEvent[] }, where);
   if (!isObject(j)) throw new Error(where + ' must hold a scenario (an object) or a list of events.');
   return checked(j as ScenarioFile, where);
@@ -77,11 +85,23 @@ export function parseScenario(text: unknown, where: string): ScenarioFile {
 function checked(f: ScenarioFile, where: string): ScenarioFile {
   const unknown = Object.keys(f).filter(k => !KEYS.has(k));
   if (unknown.length) throw new Error(where + ' has ' + (unknown.length === 1 ? 'a key' : 'keys') + ' a scenario does not have: ' + unknown.join(', ') + '. A scenario has: ' + [...KEYS].join(', ') + '.');
+  for (const k of ['$schema', 'name', 'about', 'extends', 'variant', 'start'] as const) if (f[k] !== undefined && typeof f[k] !== 'string') throw new Error(where + ': `' + k + '` is text.');
   if (f.days !== undefined && !(Number.isInteger(f.days) && f.days >= 1)) throw new Error(where + ': `days` is a whole number, 1 or more.');
   if (f.seed !== undefined && !Number.isFinite(f.seed)) throw new Error(where + ': `seed` is a number.');
-  if (f.start !== undefined && Number.isNaN(Date.parse(String(f.start)))) throw new Error(where + ': `start` is not a date.');
+  if (f.start !== undefined && (!/^\d{4}-\d{2}-\d{2}/.test(f.start) || Number.isNaN(Date.parse(f.start)))) throw new Error(where + ': `start` is not a date (write it as 2026-03-02T09:00:00Z).');
   if (f.given !== undefined && !isObject(f.given)) throw new Error(where + ': `given` is an object.');
   if (f.events !== undefined && !Array.isArray(f.events)) throw new Error(where + ': `events` is a list.');
+  for (const e of f.events ?? []) {
+    const said = JSON.stringify(e)?.slice(0, 120);
+    if (!isObject(e)) throw new Error(where + ': an event is an object: ' + said);
+    const odd = Object.keys(e).filter(k => !EVENT_KEYS.includes(k));
+    if (odd.length) throw new Error(where + ': an event has ' + (odd.length === 1 ? 'a key' : 'keys') + ' an event does not have: ' + odd.join(', ') + '. An event has: ' + EVENT_KEYS.join(', ') + '.');
+    if (!(Number.isInteger(e.day) && e.day >= 1)) throw new Error(where + ': an event\'s `day` is a whole number, 1 or more: ' + said);
+    if (typeof e.type !== 'string') throw new Error(where + ': an event\'s `type` is the name of its handler, as text: ' + said);
+    if (e.hour !== undefined && !(typeof e.hour === 'number' && e.hour >= 0 && e.hour < 24)) throw new Error(where + ': an event\'s `hour` is a number from 0 up to 24: ' + said);
+    if ((e.id !== undefined && typeof e.id !== 'string') || (e.name !== undefined && typeof e.name !== 'string')) throw new Error(where + ': an event\'s `id` and `name` are text: ' + said);
+    if (e.who !== undefined && e.who !== 'world' && e.who !== 'person') throw new Error(where + ': an event\'s `who` is "world" or "person": ' + said);
+  }
   if (f.drop !== undefined && !(Array.isArray(f.drop) && f.drop.every(x => typeof x === 'string'))) throw new Error(where + ': `drop` is a list of event ids.');
   if (f.actors !== undefined) {
     if (!isObject(f.actors)) throw new Error(where + ': `actors` is an object, one entry a played part.');
@@ -125,9 +145,11 @@ export function buildOn(base: Scenario, next: ScenarioFile, where = 'The scenari
   return out;
 }
 
+/** a reference that is a path to a file, not a name in the folder */
+const isPath = (ref: string): boolean => ref.endsWith('.json') || ref.includes('/') || ref.includes('\\');
 const fileOf = (ref: string, dir: string): string | null => {
   const asPath = isAbsolute(ref) ? ref : resolve(dir, ref);
-  if (ref.endsWith('.json') || ref.includes('/') || ref.includes('\\')) return existsSync(asPath) ? asPath : null;
+  if (isPath(ref)) return existsSync(asPath) ? asPath : null;
   const named = join(dir, ref + '.json');
   return existsSync(named) ? named : null;
 };
@@ -148,7 +170,14 @@ export function loadScenario(ref: string, dir = 'scenarios'): Scenario {
       throw new Error('No scenario "' + r + '" in ' + from + '.' + (have.length ? ' It has: ' + have.join(', ') + '.' : ' The folder holds none.'));
     }
     if (seen.includes(file)) throw new Error('The scenario ' + basename(file) + ' builds on itself: ' + [...seen, file].map(f => basename(f, '.json')).join(' -> ') + '.');
-    const f = parseScenario(readFileSync(file, 'utf8'), basename(file));
+    /* `extends` can name any file by its path. One that is not a scenario is said to be so, and nothing in it (its keys, its
+       events) is repeated: it may be a file the person never meant to show. A file named directly is told about in full */
+    const byPath = seen.length > 0 && isPath(r), text = readFileSync(file, 'utf8');
+    let f: ScenarioFile;
+    try { f = parseScenario(text, basename(file)); } catch (e) {
+      if (byPath && !(e instanceof Error && e.message === basename(file) + ' is not JSON.')) throw new Error(basename(file) + ' is not a scenario.');
+      throw e;
+    }
     const base = f.extends !== undefined ? walk(f.extends, dirname(file), [...seen, file]) : emptyScenario();
     return buildOn(base, { ...f, name: f.name ?? basename(file, '.json') }, basename(file));
   };

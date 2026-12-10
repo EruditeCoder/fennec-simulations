@@ -1,10 +1,15 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadTape, type ModelPort } from 'fennec-evals';
 import { backwardDays, compareRuns, defineSimulation, dice, loadRun, memoryCache, pretendClock, renderRun, simulate, worse, writeRun, type Simulation } from '../src/index.ts';
+
+/* every folder a test makes is removed when this file's tests end, so runs leave nothing behind in the system's temp folder */
+const temps: string[] = [];
+after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
+const tempDir = (prefix: string): string => { const d = mkdtempSync(join(tmpdir(), prefix)); temps.push(d); return d; };
 
 /* a small world: a counter the agent adds to once a day. Its model says how much to add; the test decides what the model says */
 interface Counter { total: number; asked: number[]; closed: boolean }
@@ -134,6 +139,20 @@ test('the spend cap: the run stops before the call that would cross it, says so,
   await assert.rejects(simulate(counter('s', { prices: undefined }), { maxUsd: 1 }), /needs prices/);
 });
 
+test('the spend cap reached inside a rule stops the run there and keeps it, as it does anywhere else', async () => {
+  /* each day a rule asks a played part to decide, at $1 a call, and the agent's own call costs $1: $2 a day */
+  const sim = counter('s', {
+    actors: { boss: { plays: 'person', brief: 'Say yes.' } },
+    decisions: { go: { by: 'boss', ask: 'Go on?', answer: { answer: ['yes', 'no'] }, fallback: () => ({ answer: 'yes' }) } },
+    actorModel: async () => ({ text: JSON.stringify({ answer: 'yes', why: 'Fine.' }), usd: 1 }),
+    rules: [{ name: 'The boss is asked.', day: () => true, do: async w => { await w.decide('go', { day: w.day }); } }],
+  });
+  const run = await simulate(sim, { maxUsd: 1.5 });
+  assert.deepEqual(run.stopped, { day: 2, why: 'the spend cap of $1.50 ($2.00 spent)' });
+  assert.deepEqual(run.days.map(d => [d.day, d.verdict, d.turns.length]), [[1, 'good', 1], [2, 'unfinished', 0]]);
+  assert.deepEqual([run.totals.usd, run.totals.actorUsd], [2, 1]);
+});
+
 test('world.stop ends the run after the step it is called in, with its reason, and keeps the day', async () => {
   const run = await simulate(counter('s', { tick: async w => { w.state.total += 1; if (w.day === 3) { w.stop('the provider is out of quota'); w.stop('a second reason is not kept'); } } }));
   assert.deepEqual(run.stopped, { day: 3, why: 'the provider is out of quota' });
@@ -155,7 +174,7 @@ test('a turn that throws is a fact of its day, and the run goes on', async () =>
 });
 
 test('tapes: every turn is kept as a fennec-evals tape that loads clean, stamped with the pretend time', async () => {
-  const out = mkdtempSync(join(tmpdir(), 'fennec-simulations-'));
+  const out = tempDir('fennec-simulations-');
   const run = await simulate(counter('s'), { out, days: 2 });
   assert.deepEqual(readdirSync(join(out, 'tapes')).sort(), ['day01-01-daily.tape.json', 'day02-01-daily.tape.json']);
   const tape = loadTape(join(out, 'tapes', run.days[1]!.turns[0]!.tape!));
@@ -190,7 +209,7 @@ test('the report: a run is written and read back, and text from a run cannot clo
   const nasty = '</script><img src=x onerror=alert(1)>';
   const sim = counter('s', { tick: async w => { w.note(nasty); await w.turn('daily', null, async ({ model }) => { await model({ model: 'm', system: 's', day: w.day }); return nasty; }); } });
   const run = await simulate(sim, { days: 2 });
-  const dir = mkdtempSync(join(tmpdir(), 'fennec-simulations-'));
+  const dir = tempDir('fennec-simulations-');
   const page = writeRun(run, dir, run);
   assert.ok(existsSync(page));
   assert.deepEqual(loadRun(dir).days, run.days);

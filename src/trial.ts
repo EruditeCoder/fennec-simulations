@@ -29,7 +29,7 @@ export interface TrialTool<W = any> {
   /** what calling it does in the simulated world, and what it returns (anything JSON can hold). Throw to refuse the call: the
    *  model is told the reason, as it would be by the real tool */
   run: (input: any, w: W) => unknown | Promise<unknown>;
-  /** the call in words, for the day's record ("made a campaign on Meta, paused") */
+  /** the call in words, for the day's record ("made a campaign on one platform, paused") */
   say?: (input: any, result: unknown) => string;
 }
 

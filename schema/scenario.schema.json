@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/EruditeCoder/fennec-simulations/main/schema/scenario.schema.json",
+  "title": "fennec-simulations scenario",
+  "description": "One saved situation to run a simulation in: how long the run is, what the world is given at the start, how each played part is instructed, and what happens when. A file may also hold only a list of events.",
+  "type": ["object", "array"],
+  "items": { "$ref": "#/$defs/event" },
+  "properties": {
+    "$schema": {
+      "description": "Where an editor finds this schema. fennec-simulations reads past it: it never changes what runs.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The scenario's name. The file's name when not given.",
+      "type": "string"
+    },
+    "about": {
+      "description": "One line on what the scenario is for.",
+      "type": "string"
+    },
+    "extends": {
+      "description": "The scenario this one builds on: a name in the same folder, or a path from this file. This file then says only what differs.",
+      "type": "string"
+    },
+    "days": {
+      "description": "How many days the run lasts, in place of the simulation's own. The command's --days wins over it.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "seed": {
+      "description": "The seed for the world's dice, in place of the simulation's own. The command's --seed wins over it.",
+      "type": "number"
+    },
+    "start": {
+      "description": "When day 1 begins, in place of the simulation's own start, as an ISO 8601 date and time such as 2026-03-02T09:00:00Z.",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}"
+    },
+    "variant": {
+      "description": "A variant of the simulation to run the scenario with, by its name in the simulation's variants.",
+      "type": "string"
+    },
+    "given": {
+      "description": "What the world is given at the start. The simulation's setup receives it as `given`. Merged over what the scenario it builds on gives.",
+      "type": "object"
+    },
+    "actors": {
+      "description": "The played parts' instructions, by the actor's key in the simulation.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/part" }
+    },
+    "events": {
+      "description": "What happens, and when. An event with the id of one in the scenario this builds on takes that one's place.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/event" }
+    },
+    "drop": {
+      "description": "The ids of events in the scenario this builds on that are left out.",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "part": {
+      "description": "How this scenario changes one played part's instructions.",
+      "type": "object",
+      "properties": {
+        "brief": {
+          "description": "The part's instructions, in place of the simulation's own (and of what was added to them).",
+          "type": "string"
+        },
+        "add": {
+          "description": "Words put after the part's instructions: one piece of text, or a list of them.",
+          "type": ["string", "array"],
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "event": {
+      "description": "One curated event: on this day, at this hour, something of this type happens.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "A name of its own, so a scenario that builds on this one can replace it or drop it. Unique within the file.",
+          "type": "string"
+        },
+        "day": {
+          "description": "The day of the run, counted from 1.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "hour": {
+          "description": "The hour of that day, from 0 up to 24, counted from the day's start. 0 when not given.",
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 24
+        },
+        "type": {
+          "description": "Which handler in the simulation's `on` takes it. Two are built in: `decide` forces a decision, and `brief` changes a played part's instructions from then on.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The line written into the day's record. The type when not given.",
+          "type": "string"
+        },
+        "data": {
+          "description": "Whatever the handler needs."
+        },
+        "who": {
+          "description": "Whose doing it is, for the report's calendar: the world's (the default) or a person's.",
+          "enum": ["world", "person"]
+        }
+      },
+      "required": ["day", "type"],
+      "additionalProperties": false
+    }
+  }
+}

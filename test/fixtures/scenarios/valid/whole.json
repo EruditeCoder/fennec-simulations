@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../../schema/scenario.schema.json",
+  "name": "whole",
+  "about": "Every key a scenario has.",
+  "extends": "base",
+  "days": 14,
+  "seed": 3,
+  "start": "2026-03-02T09:00:00Z",
+  "variant": "careful",
+  "given": {
+    "cash": 600
+  },
+  "actors": {
+    "owner": {
+      "brief": "Say no to anything over $100.",
+      "add": [
+        "Be brief.",
+        "Be kind."
+      ]
+    },
+    "market": {
+      "add": "Prices rise in week two."
+    }
+  },
+  "events": [
+    {
+      "id": "fair",
+      "day": 2,
+      "hour": 14.5,
+      "type": "trade",
+      "name": "A fair comes to town.",
+      "data": {
+        "worth": 50
+      },
+      "who": "person"
+    },
+    {
+      "day": 3,
+      "type": "decide",
+      "data": {
+        "decision": "approve",
+        "answer": {
+          "answer": "yes"
+        }
+      }
+    }
+  ],
+  "drop": [
+    "rain"
+  ]
+}

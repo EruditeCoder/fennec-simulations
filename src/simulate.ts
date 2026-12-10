@@ -203,7 +203,8 @@ export interface Run {
   stopped: { day: number; why: string } | null;
   metrics: Record<string, { better: 'up' | 'down'; unit?: string }>;
   checks: string[];
-  /** the scenario the run ran, whole: everything it was built on folded in, with the days, seed and start the run really had. `digest`
+  /** the scenario the run ran, whole: everything it was built on folded in, with the days, seed and start the run really had (a
+   *  variant chosen on the command line is the agent's change, not the world's: it is in `variant`, not here). `digest`
    *  marks what it makes happen: two runs with the same digest ran the same situation */
   scenario: Scenario & { digest: string };
   /** the tools on trial in this run, as the model was told of them; absent when there were none */
@@ -372,7 +373,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
         /* tools on trial: the model is offered them, and each step in which it calls one is answered here, until a reply comes that
            holds only what the agent itself can act on */
         let out = desk.offer(request);
-        for (let hop = 0; hop <= TRIAL_HOPS; hop++) {
+        for (let hop = 0; hop < TRIAL_HOPS; hop++) {
           const reply = await send(out, label, me);
           const next = await desk.answer(request, out, reply, world, (c, said) => {
             trialCalls++;
@@ -456,8 +457,12 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
             if (due) spentRules.add(r);
           }
         } else if (s === 0) due = typeof r.day === 'function' ? r.day(d) : r.day === d;
-        if (due) { world.note(r.name, 'world'); await r.do(world); }
+        if (!due) continue;
+        world.note(r.name, 'world');
+        /* a rule can spend (it may ask a played part to decide): a cap it reaches stops the run there, as it does for an event */
+        try { await r.do(world); } catch (e) { if (e instanceof Halt) { stopped = { day: d, why: e.message }; break; } throw e; }
       }
+      if (stopped) break;
       try {
         await sim.tick(world);
         if (sim.owner) await sim.owner(world);
@@ -494,7 +499,7 @@ export async function simulate<S>(sim0: Simulation<S>, o: SimulateOptions = {}):
     v: 1, tool: 'fennec-simulations', name: sim.name, variant: variantName ?? null, at: new Date().toISOString(), start: new Date(sim.start).toISOString(), ...(sim.zone ? { zone: sim.zone } : {}), seed, asked, days, stopped,
     metrics: Object.fromEntries(Object.entries(sim.metrics ?? {}).map(([k, m]) => [k, { better: m.better, ...(m.unit ? { unit: m.unit } : {}) }])),
     checks: (sim.checks ?? []).map(c => c.name),
-    scenario: (s => ({ ...s, digest: scenarioDigest(s) }))({ ...sc, days: asked, seed, start: new Date(sim.start).toISOString(), ...(variantName ? { variant: variantName } : {}) } as Scenario),
+    scenario: (s => ({ ...s, digest: scenarioDigest(s) }))({ ...sc, days: asked, seed, start: new Date(sim.start).toISOString() } as Scenario),
     ...(desk ? { trial: { brief: sim.trial!.brief?.trim() || null, tools: Object.fromEntries(desk.names.map(n => [n, { description: sim.trial!.tools[n]!.description }])) } } : {}),
     actors: Object.fromEntries([...parts].map(([k, p]) => [k, { plays: p.actor.plays, name: p.actor.name ?? k, brief: p.began, added: p.added }])),
     totals: {

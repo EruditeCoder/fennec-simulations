@@ -1,10 +1,15 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadTape, type ModelPort } from 'fennec-evals';
 import { defineSimulation, memoryCache, simulate, TRIAL_HOPS, type Simulation } from '../src/index.ts';
+
+/* every folder a test makes is removed when this file's tests end, so runs leave nothing behind in the system's temp folder */
+const temps: string[] = [];
+after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
+const tempDir = (prefix: string): string => { const d = mkdtempSync(join(tmpdir(), prefix)); temps.push(d); return d; };
 
 /* a shop whose agent has one tool of its own (count the stock) and is tried with one it does not have yet (place an ad). The agent
    is the ordinary loop: ask the model, run the tools it calls, hand the results back, until it calls none */
@@ -65,7 +70,7 @@ const shop = (model: ModelPort, extra: Partial<Simulation<Shop>> = {}): Simulati
 });
 
 test('a tool on trial is offered to the model with its brief, run by the simulation, and never reaches the agent', async () => {
-  const seen: Req[] = [], out = mkdtempSync(join(tmpdir(), 'fennec-trial-'));
+  const seen: Req[] = [], out = tempDir('fennec-trial-');
   const run = await simulate(shop(brain(seen)), { out });
   const day = run.days[0]!;
   /* the model was offered both tools and told of the trial; the agent's own request, as its tape holds it, was not touched */
@@ -140,7 +145,8 @@ test('tools on trial: a name the agent already uses, a request that is not in th
   const seen: Req[] = [];
   const stuck = await simulate(shop(brain(seen, { forever: true })));
   assert.match(stuck.days[0]!.turns[0]!.error!, new RegExp('called tools on trial ' + TRIAL_HOPS + ' steps in a row'));
-  assert.equal(seen.length, TRIAL_HOPS + 1);
+  /* the error says how many steps were taken, and that is how many were sent */
+  assert.equal(seen.length, TRIAL_HOPS);
   /* with no tool on trial nothing is offered and nothing recorded */
   const none: Req[] = [];
   const bare = await simulate(shop(brain(none), { trial: undefined }));

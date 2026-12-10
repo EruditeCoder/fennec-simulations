@@ -1,0 +1,26 @@
+name: Feature
+description: Something you want to do with fennec-simulations that it does not let you do yet.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Say what you are trying to find out about your agent first, and the feature second: there may be a way to do it already.
+        Never paste a run, a tape or a report that holds real data.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to find out or do
+      description: The question about your agent, or the job, in a sentence or two.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: The commands, scenarios or code you tried, and where they fell short.
+  - type: textarea
+    id: shape
+    attributes:
+      label: How it could look
+      description: A command, a scenario key, an option on the simulation, a line in the report. A sketch is enough.

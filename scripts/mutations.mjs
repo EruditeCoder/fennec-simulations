@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,21 +54,64 @@ const MUTATIONS = [
   { name: 'a call the agent never ran is left in the conversation without a result', file: 'src/trial.ts', from: ".filter(b => b.type !== 'tool_use' || mine.some(c => c.id === b.id));", to: '.filter(() => true);' },
   { name: 'a request with no tools of its own is offered the tools on trial', file: 'src/trial.ts', from: 'if (!request.tools?.length) return request;', to: '' },
   { name: 'a tool on trial may take the name of one the agent has', file: 'src/trial.ts', from: 'if (clash) throw', to: 'if (false) throw' },
-  { name: 'a model that never comes back from the tools on trial is given twice as long', file: 'src/simulate.ts', from: 'for (let hop = 0; hop <= TRIAL_HOPS; hop++) {', to: 'for (let hop = 0; hop <= TRIAL_HOPS * 2; hop++) {' },
+  { name: 'a model that never comes back from the tools on trial is given twice as long', file: 'src/simulate.ts', from: 'for (let hop = 0; hop < TRIAL_HOPS; hop++) {', to: 'for (let hop = 0; hop < TRIAL_HOPS * 2; hop++) {' },
+  { name: 'a model that never comes back from the tools on trial is given one step more than the error says', file: 'src/simulate.ts', from: 'for (let hop = 0; hop < TRIAL_HOPS; hop++) {', to: 'for (let hop = 0; hop <= TRIAL_HOPS; hop++) {' },
+  { name: 'the spend cap reached inside a rule throws the whole run away', file: 'src/simulate.ts', from: 'try { await r.do(world); } catch (e) { if (e instanceof Halt)', to: 'try { await r.do(world); } catch (e) { if (false)' },
   { name: 'a call that took several requests is priced as its last one', file: 'src/simulate.ts', from: 'if (x && (x.sent > 1 || x.hits)) c.usd = x.sent === x.hits ? 0 : x.usd;', to: 'if (x && x.sent === x.hits) c.usd = 0;' },
   { name: 'a call to a tool on trial leaves no record in its day', file: 'src/simulate.ts', from: '(today.trials ??= []).push({ at: clock.iso(), turn: turnId, ...c });', to: '' },
+  { name: 'the command runs on a Node older than 24', file: 'src/cli.ts', from: ">= NODE_MAJOR)) { process.stderr.write('fennec-simulations needs Node '", to: ">= 22)) { process.stderr.write('fennec-simulations needs Node '" },
+  { name: 'the npm scripts run on a Node older than 24', file: 'scripts/node-check.mjs', from: 'if (!(major >= NEEDS)) {', to: 'if (!(major >= 22)) {' },
+  { name: '--version is taken for an unknown command', file: 'src/cli.ts', from: "if (cmd === '--version' || cmd === '-v') {", to: "if (cmd === '-v') {" },
+  { name: 'an unknown command prints its help to stdout', file: 'src/cli.ts', from: "process.stderr.write('Unknown command \"'", to: "process.stdout.write('Unknown command \"'" },
+  { name: 'a flag missing its value is said in Node\'s words', file: 'src/cli.ts', from: "? 'The option ' + what + ' needs a value.'", to: "? (e as Error).message.split('\\n')[0]!" },
+  { name: 'run --json does not say which tool and version wrote it', file: 'src/cli.ts', from: "tool: 'fennec-simulations', version: version(), name: result.name,", to: 'name: result.name,' },
+  { name: 'a scenario file named by its path is looked for in the scenarios folder', file: 'src/cli.ts', from: '&& existsSync(path) && !isFolder(path)) return loadScenario(path, dir);', to: '&& false) return loadScenario(path, dir);' },
+  { name: 'text from a run reaches the terminal with its control characters', file: 'src/cli.ts', from: "const plain = (s: string): string => s.replace(CONTROLS, '?');", to: 'const plain = (s: string): string => s;' },
+  { name: 'JSON the command prints keeps a bidi control raw', file: 'src/cli.ts', from: 'JSON.stringify(v, null, 2).replace(CONTROLS,', to: 'JSON.stringify(v, null, 2).replace(/(?!)/g,' },
+  { name: 'an error reaches the terminal with its control characters', file: 'src/cli.ts', from: 'process.stderr.write(plain(e instanceof Error ? e.message : String(e))', to: 'process.stderr.write((e instanceof Error ? e.message : String(e))' },
+  { name: 'a file that is not JSON is quoted in the error', file: 'src/scenario.ts', from: "if (e instanceof SyntaxError) throw new Error(where + ' is not JSON.');", to: '' },
+  { name: 'a file another scenario reaches by path has its keys listed', file: 'src/scenario.ts', from: 'if (byPath && !(e instanceof Error', to: 'if (false && !(e instanceof Error' },
+  { name: 'run --help runs the simulation', file: 'src/cli.ts', from: "if (a.help) return help('run');", to: '' },
+  { name: 'an unknown flag is not named', file: 'src/cli.ts', from: "cmd + ' has no option ' + what + '.'", to: "(e as Error).message + '.'" },
+  { name: '--seed abc runs with a seed that is not a number', file: 'src/cli.ts', from: "if (a.seed !== undefined && !(/^-?\\d+$/.test(a.seed) && Number.isSafeInteger(Number(a.seed)))) throw new Error('--seed takes a whole number.');", to: '' },
+  { name: 'run --json prints the lines, not the JSON', file: 'src/cli.ts', from: 'const json = !!a.json,', to: 'const json = false,' },
+  { name: 'show leaves out what the agent\'s turn returned', file: 'src/cli.ts', from: "if (t.text) out.push(indent(t.text, '    '));", to: '' },
+  { name: 'no report.md is written beside the page', file: 'src/report.ts', from: "writeFileSync(join(dir, 'report.md'), renderMarkdown(run, before, shortPath(page)));", to: '' },
+  { name: 'the run is never added to the CI job\'s summary', file: 'src/cli.ts', from: 'if (file) appendFileSync(', to: 'if (false) appendFileSync(' },
+  { name: 'a scenario file that names its schema is refused', file: 'src/scenario.ts', from: "= ['$schema', 'name', 'about', 'extends', 'days',", to: "= ['name', 'about', 'extends', 'days'," },
+  { name: 'a scenario\'s $schema is read as part of what the world is given, so it changes the mark', file: 'src/scenario.ts', from: 'given: { ...base.given, ...(next.given ?? {}) }, actors: {}, events: [],', to: 'given: { ...base.given, ...(next.given ?? {}), ...(next.$schema ? { $schema: next.$schema } : {}) }, actors: {}, events: [],' },
+  { name: 'the schema lets an event without a type through, which the parser refuses', file: 'schema/scenario.schema.json', from: '"required": ["day", "type"],', to: '"required": ["day"],' },
+  { name: 'the parser lets an event done by anyone through, which the schema refuses', file: 'src/scenario.ts', from: "if (e.who !== undefined && e.who !== 'world' && e.who !== 'person') throw", to: 'if (false) throw' },
+  { name: 'the parser knows an event key the schema does not list', file: 'src/scenario.ts', from: "['id', 'day', 'hour', 'type', 'name', 'data', 'who']", to: "['id', 'day', 'hour', 'hours', 'type', 'name', 'data', 'who']" },
+  { name: 'the report page calls a variant it is set against an earlier run of that name', file: 'src/page/page.js', from: "if (B) meta.push(B.variant ? 'set against the variant \"' + B.variant + '\" (' + count(B.days.length, 'day') + ')' : 'set against an earlier run of ' + count(B.days.length, 'day'));", to: "if (B) meta.push('set against ' + (B.variant ? B.variant : 'an earlier run') + ' of ' + count(B.days.length, 'day'));" },
+  { name: 'a variant chosen for the run is counted as a change of scenario', file: 'src/simulate.ts', from: "seed, start: new Date(sim.start).toISOString() } as Scenario)", to: "seed, start: new Date(sim.start).toISOString(), ...(variantName ? { variant: variantName } : {}) } as Scenario)" },
 ];
+
+/* a copy of what the tests read: the source, the tests and their fixtures, the schema, the version check and the example's scenarios
+   (not its runs). The pack test builds and packs the real repository, so it is left out here: FENNEC_SKIP_PACK */
+function copy() {
+  const dir = mkdtempSync(join(tmpdir(), 'fennec-simulations-mutation-'));
+  for (const d of ['src', 'test', 'schema']) cpSync(join(root, d), join(dir, d), { recursive: true });
+  cpSync(join(root, 'examples'), join(dir, 'examples'), { recursive: true, filter: s => !/[\\/]runs([\\/]|$)/.test(relative(root, s)) });
+  cpSync(join(root, 'scripts', 'node-check.mjs'), join(dir, 'scripts', 'node-check.mjs'));
+  cpSync(join(root, 'package.json'), join(dir, 'package.json'));
+  symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
+  return dir;
+}
+const tests = dir => spawnSync(process.execPath, ['--test', 'test/*.test.ts'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FENNEC_SKIP_PACK: '1', GITHUB_STEP_SUMMARY: '' } });
+
+/* the copy as it is must pass first, or every mutation would read as caught */
+const clean = copy(), first = tests(clean);
+rmSync(clean, { recursive: true, force: true });
+if (first.status !== 0) { console.log('The tests fail on an unchanged copy, so no mutation can be judged:\n' + (first.stdout + first.stderr).split('\n').filter(l => /^✖/.test(l)).join('\n')); process.exit(1); }
 
 let holes = 0;
 for (const m of MUTATIONS) {
-  const dir = mkdtempSync(join(tmpdir(), 'fennec-simulations-mutation-'));
-  for (const d of ['src', 'test']) cpSync(join(root, d), join(dir, d), { recursive: true });
-  cpSync(join(root, 'package.json'), join(dir, 'package.json'));
-  symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
+  const dir = copy();
   const file = join(dir, m.file), text = readFileSync(file, 'utf8');
   if (text.split(m.from).length !== 2) { console.log('x  ' + m.name + ': the line to mutate was not found exactly once in ' + m.file); holes++; rmSync(dir, { recursive: true, force: true }); continue; }
   writeFileSync(file, text.replace(m.from, () => m.to));
-  const r = spawnSync(process.execPath, ['--test', 'test/*.test.ts'], { cwd: dir, encoding: 'utf8' });
+  const r = tests(dir);
   const failedTests = new Set([...(r.stdout + r.stderr).matchAll(/^✖ (.+?) \(/gm)].map(x => x[1]));
   if (r.status === 0) { console.log('x  ' + m.name + ': the tests still pass'); holes++; }
   else console.log('ok ' + m.name + ': caught by ' + failedTests.size + ' test' + (failedTests.size === 1 ? '' : 's'));

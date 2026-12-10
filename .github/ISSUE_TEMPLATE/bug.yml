@@ -1,0 +1,52 @@
+name: Bug
+description: Something fennec-simulations does that it should not, or does not do that it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste a run, a tape, a report or a scenario that holds real data. A run keeps whatever your agent read and wrote:
+        prompts, customer data, keys it saw. Make a small made-up example that shows the same thing, and paste that.
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      description: What `node --version` prints. fennec-simulations needs Node 24 or later.
+      placeholder: v24.0.0
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: fennec-simulations version
+      description: What `npx fennec-simulations --version` prints.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The command
+      description: The command you ran, whole, or the code that calls the library.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What it printed or did, with the exit code. Paste error messages as text.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: A made-up example
+      description: The smallest simulation or scenario that shows it, with made-up names and data.
+      render: ts

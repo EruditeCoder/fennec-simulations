@@ -1,4 +1,5 @@
 {
+  "$schema": "../../../schema/scenario.schema.json",
   "about": "The strike lasts until day 24, and the shop starts the month short of cash.",
   "extends": "strike",
   "given": {"cash": 600},

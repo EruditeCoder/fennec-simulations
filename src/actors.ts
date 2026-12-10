@@ -1,8 +1,8 @@
 /**
  * Actors: the parts of a simulation that are played, not scripted.
  *
- * A rule can say "orders arrive three days later". It cannot say whether a careful founder would approve this particular draft, or
- * how a market would take this particular page. An actor can: it is a part (a person the agent works for, or the world around it)
+ * A rule can say "orders arrive three days later". It cannot say whether a careful owner would approve this particular order, or
+ * how late a supplier would be with this particular delivery. An actor can: it is a part (a person the agent works for, or the world around it)
  * played by a model from a BRIEF you write. The brief is the instruction: who this is, what they want, what they refuse, what the
  * odds are. The simulation asks the actor to DECIDE at each point where a rule would be a guess, and gets back a typed answer and
  * the reason for it.
@@ -41,9 +41,9 @@ export interface Decision<W = any, C = any, A = Record<string, unknown>> {
   show?: (context: C, w: W) => unknown;
   /** the rule that decides when no model plays the part, or its answer cannot be used. Required: a simulation always runs */
   fallback: (context: C, w: W) => A;
-  /** a reason the answer is impossible here ("more read it right than walked"), or null. A failing answer is asked once more */
+  /** a reason the answer is impossible here ("more arrived than were ordered"), or null. A failing answer is asked once more */
   check?: (answer: A, context: C, w: W) => string | null;
-  /** the decision in words, for the day's record ("said yes to 'Publish the post'") */
+  /** the decision in words, for the day's record ("said yes to 10 tents ($350)") */
   say?: (answer: A, context: C) => string;
 }
 
