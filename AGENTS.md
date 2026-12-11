@@ -27,7 +27,7 @@ Instructions for AI coding agents. First decide which of two jobs you have:
 ## Working in this repository
 
 fennec-simulations runs an AI agent for many simulated days and grades each day. The README says what it is for; this file is how
-to work in the code. It builds on fennec-evals (tapes, the recorder, the digest), which lives beside it.
+to work in the code. It builds on fennec-evals (tapes, the recorder, the digest), an npm dependency.
 
 ### The shape
 
@@ -43,7 +43,7 @@ to work in the code. It builds on fennec-evals (tapes, the recorder, the digest)
 - `src/compare.ts` run against run. `src/report.ts` and `src/page/` the report as one HTML file. `src/cli.ts` the command.
 
 The source runs as it is under Node 24 (type stripping), so imports end in `.ts` and only erasable TypeScript is used.
-`npm run build` writes `dist/`. fennec-evals is a `file:` dependency until both are published: build it first.
+`npm run build` writes `dist/`.
 
 ### Rules
 

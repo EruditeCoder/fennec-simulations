@@ -1,27 +1,21 @@
 /*
- * The package as someone installs it: this repository and fennec-evals (beside it, until it is published) each built and packed,
- * both tarballs installed together into an empty folder with no network, and the installed command run.
+ * The package as someone installs it: this repository built and packed, installed together with fennec-evals into an empty folder
+ * with no network, and the installed command run. fennec-evals is packed from the copy npm installed here (node_modules), which
+ * is what a user gets from the registry.
  *
- * fennec-evals is built and packed from a copy in a temporary folder: its build empties its dist/ first, and `npm pack` builds
- * again, so doing either in place would pull the module out from under every other test running beside this one.
- *
- * Install scripts are off (--ignore-scripts). While this package depends on fennec-evals by `file:../fennec-evals`, npm installs
- * that dependency as a link to the folder beside it, and runs a linked folder's `prepare` (a build from scripts/, which a tarball
- * does not carry). Once fennec-evals is on npm and the dependency is a version, no link is made and no prepare runs.
- *
- * Slow (two builds, two packs, one install), so the mutation run leaves it out: FENNEC_SKIP_PACK=1.
+ * Slow (a build, two packs, one install), so the mutation run leaves it out: FENNEC_SKIP_PACK=1.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
-const evals = join(root, '..', 'fennec-evals');
+const evals = join(root, 'node_modules', 'fennec-evals');
 const skip = process.env.FENNEC_SKIP_PACK ? 'FENNEC_SKIP_PACK is set (the mutation run sets it)'
-  : !existsSync(join(evals, 'package.json')) ? 'fennec-evals is not checked out beside this repository, and this package needs it until it is published'
+  : !existsSync(join(evals, 'package.json')) ? 'fennec-evals is not installed: run npm install first'
   : false;
 
 /* npm as the running npm when the tests were started by it (no shell in between), else whatever `npm` is on the path */
@@ -36,14 +30,11 @@ function npm(args: string[], cwd: string): string {
 
 test('both packages pack, install together from their tarballs with no network, and the installed command runs', { skip, timeout: 600_000 }, () => {
   const packs = mkdtempSync(join(tmpdir(), 'fennec-packs-')), home = mkdtempSync(join(tmpdir(), 'fennec-install-'));
-  const copyDir = mkdtempSync(join(tmpdir(), 'fennec-evals-copy-')), evalsCopy = join(copyDir, 'fennec-evals');
   try {
-    cpSync(evals, evalsCopy, { recursive: true, filter: s => !/^(node_modules|dist|\.git)([\\/]|$)/.test(relative(evals, s)) });
-    symlinkSync(join(evals, 'node_modules'), join(evalsCopy, 'node_modules'), 'junction');
-    npm(['run', 'build'], evalsCopy);
     npm(['run', 'build'], root);
-    const packed = (dir: string): string => join(packs, (JSON.parse(npm(['pack', '--json', '--pack-destination', packs], dir)) as Array<{ filename: string }>)[0]!.filename);
-    const evalsTgz = packed(evalsCopy), simsTgz = packed(root);
+    /* the installed fennec-evals already holds its built dist/: it is packed as it is, with no build script run */
+    const packed = (dir: string, extra: string[] = []): string => join(packs, (JSON.parse(npm(['pack', '--json', '--pack-destination', packs, ...extra], dir)) as Array<{ filename: string }>)[0]!.filename);
+    const evalsTgz = packed(evals, ['--ignore-scripts']), simsTgz = packed(root);
     writeFileSync(join(home, 'package.json'), JSON.stringify({ name: 'trying-fennec', private: true, type: 'module' }));
     npm(['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', evalsTgz, simsTgz], home);
 
@@ -75,10 +66,7 @@ test('both packages pack, install together from their tarballs with no network, 
     assert.equal(ts.status, 2);
     assert.match(ts.stderr, /fennec\.sim\.ts is TypeScript: a \.ts config needs Node 24 or later, with its TypeScript support on/);
   } finally {
-    /* the temporary folders go whether the test passed or not. The copy's node_modules is a link to the real fennec-evals' own:
-       the link is taken away first, so nothing below it is ever removed */
-    const link = join(evalsCopy, 'node_modules');
-    try { if (lstatSync(link).isSymbolicLink()) unlinkSync(link); } catch { /* never made */ }
-    for (const d of [packs, home, copyDir]) rmSync(d, { recursive: true, force: true });
+    /* the temporary folders go whether the test passed or not */
+    for (const d of [packs, home]) rmSync(d, { recursive: true, force: true });
   }
 });

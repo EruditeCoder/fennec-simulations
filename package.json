@@ -63,7 +63,7 @@
     "access": "public"
   },
   "dependencies": {
-    "fennec-evals": "file:../fennec-evals"
+    "fennec-evals": "^0.1.0"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

@@ -4,8 +4,7 @@ Thank you for helping. Issues and pull requests are welcome.
 
 ## Set up
 
-Node 24 or later (`.nvmrc` says which). Until fennec-evals is published, clone it beside this repository and build it
-(`npm install && npm run build` there) before installing here.
+Node 24 or later (`.nvmrc` says which).
 
 ```sh
 npm install
