@@ -3,6 +3,7 @@
 Run your AI agent for weeks of simulated days on a pretend clock, in a world you script, and see where it gets better, gets worse
 or gets stuck.
 
+[![CI](https://github.com/EruditeCoder/fennec-simulations/actions/workflows/ci.yml/badge.svg)](https://github.com/EruditeCoder/fennec-simulations/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/fennec-simulations)](https://www.npmjs.com/package/fennec-simulations)
 ![Node 24 or later](https://img.shields.io/badge/node-%E2%89%A524-informational)
 [![MIT](https://img.shields.io/badge/license-MIT-informational)](LICENSE)

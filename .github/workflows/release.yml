@@ -1,0 +1,51 @@
+name: Release
+
+# Publishes to npm when a tag such as v0.2.0 is pushed. Publishing uses npm's trusted publishing: npm trusts this workflow of
+# this repository (set once on npm), so no npm token is stored anywhere. npm 11.5 or later is needed, which Node 24 ships.
+#
+# This must not run before fennec-evals is published to npm and package.json depends on it by version: a package published with
+# `file:../fennec-evals` cannot be installed by anyone. The first step below refuses to go on while the dependency is a file.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # id-token is for npm's provenance statement, and only this job is given it
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+
+      - name: Refuse a file dependency
+        run: |
+          node -e "const d = require('./package.json').dependencies['fennec-evals']; if (/^(file|link):/.test(d)) { console.error('fennec-evals is still the dependency ' + d + '. Publish fennec-evals first, then depend on it by version.'); process.exit(1); }"
+
+      - name: The tag is the version
+        run: |
+          node -e "const v = require('./package.json').version; if ('v' + v !== process.env.GITHUB_REF_NAME) { console.error('The tag ' + process.env.GITHUB_REF_NAME + ' is not v' + v + ', the version in package.json.'); process.exit(1); }"
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish
+        run: npm publish --provenance --access public

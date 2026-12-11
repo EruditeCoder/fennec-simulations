@@ -1,0 +1,31 @@
+name: Mutations
+
+# Puts one real bug at a time into a copy of the source and expects the tests to go red (scripts/mutations.mjs). Too slow for every
+# push, so it runs once a week and on demand.
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+
+
+      - name: Install
+        run: npm ci
+
+      - name: Every mutation is caught
+        run: node scripts/mutations.mjs
